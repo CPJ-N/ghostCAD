@@ -200,6 +200,16 @@ header {
   background: #fff;
   z-index: 8;
 }
+.macWindow header {
+  -webkit-app-region: drag;
+}
+.macWindow header button,
+.macWindow header .popover {
+  -webkit-app-region: no-drag;
+}
+.macWindow .brand {
+  padding-left: 88px;
+}
 .brand,
 .brandActions,
 .projectBar,
@@ -575,6 +585,7 @@ header {
   flex-shrink: 0;
 }
 .composer {
+  position: relative;
   border: 1px solid #dadde2;
   border-radius: 16px;
   box-shadow:
@@ -616,16 +627,6 @@ header {
   border: 1px solid #e1e4e8;
   border-radius: 50%;
   color: #474f5a;
-}
-.agentSelect {
-  font-size: 13px;
-  font-weight: 510;
-  padding: 6px 7px;
-  gap: 7px;
-  line-height: 18px;
-}
-.agentSelect > .lucide-chevron-down {
-  color: #818895;
 }
 .send {
   margin-left: auto;
@@ -962,9 +963,216 @@ header {
   top: auto;
   bottom: calc(100% + 8px);
 }
-.popover.agentList {
-  width: 235px;
-  left: -30px;
+.modelSelect {
+  min-width: 0;
+  flex-shrink: 1;
+  font-size: 13px;
+  font-weight: 510;
+  padding: 6px 7px;
+  gap: 7px;
+  line-height: 18px;
+}
+.modelSelect > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.modelSelect > .lucide-chevron-down {
+  color: #818895;
+}
+/* Sits on the composer, so it can be wider than its button. */
+.composerTools .menu:has(.modelSelect) {
+  position: static;
+  min-width: 0;
+  flex-shrink: 1;
+}
+.popover.picker {
+  left: -1px;
+  bottom: 50px;
+  display: flex;
+  height: min(390px, 62dvh);
+  max-height: none;
+  max-width: calc(100vw - 22px);
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.pickerRail {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 47px;
+  padding: 7px 0;
+  overflow: hidden auto;
+  border-right: 1px solid var(--line);
+}
+.composerTools .pickerRail .iconButton {
+  position: relative;
+  flex-shrink: 0;
+  width: 33px;
+  height: 33px;
+  border: 0;
+  border-radius: 8px;
+}
+.pickerRail .iconButton.selected {
+  color: var(--ink);
+}
+.pickerRail .iconButton.selected::after {
+  content: '';
+  position: absolute;
+  right: -7px;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--blue);
+}
+.pickerRail hr {
+  flex-shrink: 0;
+  width: 23px;
+  margin: 3px 0;
+}
+.pickerRail .connect {
+  margin-top: auto;
+}
+.pickerModels {
+  display: flex;
+  flex-direction: column;
+  width: 262px;
+  min-width: 0;
+  padding: 0 7px 7px;
+}
+.pickerSearch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 43px;
+  flex-shrink: 0;
+  margin: 0 3px 7px;
+  padding: 0 5px;
+  color: #818895;
+  border-bottom: 1px solid var(--line);
+}
+.pickerSearch:focus-within {
+  border-color: var(--blue);
+}
+.pickerSearch input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+}
+.pickerSearch input::-webkit-search-cancel-button {
+  display: none;
+}
+.modelOptions {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.modelOptions p {
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+.modelRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.modelRow .item {
+  min-width: 0;
+  padding: 7px 36px 7px 9px;
+  gap: 9px;
+  overflow-wrap: anywhere;
+}
+.modelRow:has(kbd) .item {
+  padding-right: 68px;
+}
+.modelRow .item.active,
+.modelRow.at .item {
+  background: #f0f2f5;
+}
+.modelRow .item.active {
+  font-weight: 550;
+}
+.modelRow .item small {
+  font-weight: 400;
+}
+.modelRow kbd {
+  position: absolute;
+  right: 8px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: #e9ecf1;
+  color: #5e6672;
+  font: inherit;
+  font-size: 11px;
+  line-height: 19px;
+  pointer-events: none;
+}
+.composerTools .modelRow .star {
+  position: absolute;
+  right: 6px;
+  width: 25px;
+  height: 25px;
+  border: 0;
+  color: #818895;
+  opacity: 0;
+}
+.composerTools .modelRow:has(kbd) .star {
+  right: 38px;
+}
+.composerTools .modelRow:hover .star,
+.composerTools .modelRow .star:focus-visible,
+.composerTools .modelRow .star.saved {
+  opacity: 1;
+}
+.composerTools .modelRow .star.saved {
+  color: #c98a12;
+}
+.pickerLevels {
+  flex-shrink: 0;
+  width: 141px;
+  padding: 0 7px 7px;
+  overflow: auto;
+  border-left: 1px solid var(--line);
+}
+.pickerLevels .menuLabel {
+  min-height: 43px;
+  margin-bottom: 7px;
+  padding: 5px 9px 4px;
+  line-height: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.pickerLevels .menuLabel small {
+  font-size: 11.5px;
+  font-weight: 400;
+}
+.pickerLevels .item {
+  padding: 7px 9px;
+}
+@media (hover: none) {
+  .composerTools .modelRow .star {
+    opacity: 1;
+  }
+}
+@media (max-width: 760px) {
+  .pickerModels {
+    flex: 1;
+    width: auto;
+  }
+  .popover.picker {
+    width: calc(100vw - 22px);
+  }
+  .pickerLevels {
+    width: 116px;
+  }
 }
 .popover.exports {
   min-width: 211px;
@@ -1790,4 +1998,21 @@ dialog summary {
   font-size: 12.5px;
   color: var(--ink);
   min-width: 0;
+}
+
+/* Exploded view and video export */
+.explodeBar > svg {
+  margin: 0 2px;
+  color: #68707d;
+}
+.explodeBar .sectionValue {
+  min-width: 36px;
+}
+.explodeBar.stacked {
+  margin-bottom: 50px;
+}
+.building .iconButton {
+  width: 25px;
+  height: 25px;
+  margin: -4px -6px -4px 2px;
 }

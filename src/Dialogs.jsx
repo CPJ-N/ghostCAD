@@ -12,7 +12,7 @@ import {
   ArrowRight,
 } from 'lucide-react'
 import { AgentIcon, Dialog, IconButton, RunStatus } from './controls.jsx'
-import { agents, agentEfforts, statusText } from './model.mjs'
+import { agentIds, agents, choiceFor, effortsFor, levelName, statusText, usable } from './model.mjs'
 import { starters } from '../cad/examples.mjs'
 import { makePrompt, parseReply } from '../cad/conversation.mjs'
 import { Thumbnail } from './Viewport.jsx'
@@ -49,11 +49,8 @@ function Copy({ text, label }) {
     </button>
   )
 }
-export function Settings({ onClose, status, prefs, setPrefs, refresh, select }) {
+export function Settings({ onClose, status, models, prefs, setPref, refresh, select }) {
   const checking = Object.values(status).includes('checking')
-  function setField(id, field, value) {
-    setPrefs((old) => ({ ...old, [id]: { ...(old[id] || { model: '', effort: '' }), [field]: value } }))
-  }
   return (
     <Dialog title="Agent settings" onClose={onClose}>
       <p>
@@ -61,10 +58,11 @@ export function Settings({ onClose, status, prefs, setPrefs, refresh, select }) 
         and the current part recipe. Your plan’s usage limits apply.
       </p>
       <div className="settingsList">
-        {['codex', 'claude', 'copilot'].map((id) => {
+        {agentIds.map((id) => {
           const agent = agents[id],
             state = status[id],
-            options = agentEfforts[id]
+            efforts = effortsFor(models[id], prefs[id].model),
+            needsLevel = models[id]?.some((m) => m.id === prefs[id].model && m.defaultEffort)
           return (
             <section key={id}>
               <div className="settingTitle">
@@ -72,34 +70,44 @@ export function Settings({ onClose, status, prefs, setPrefs, refresh, select }) 
                 <strong>{agent.name}</strong>
                 <span className={'state ' + state}>{statusText[state]}</span>
               </div>
-              {options && (state === 'ready' || state === 'offline') && (
+              {usable(state) && (
                 <div className="agentOptions">
                   <div className="field">
                     <label htmlFor={'model-' + id}>Model</label>
                     <input
                       id={'model-' + id}
                       type="text"
+                      list={'models-' + id}
                       placeholder="CLI default"
-                      maxLength={80}
-                      value={prefs?.[id]?.model || ''}
-                      onChange={(e) => setField(id, 'model', e.target.value.trim())}
+                      maxLength={100}
+                      value={prefs[id].model}
+                      onChange={(e) => setPref(id, { model: e.target.value.trim() })}
                     />
-                  </div>
-                  <div className="field">
-                    <label htmlFor={'effort-' + id}>Effort</label>
-                    <select
-                      id={'effort-' + id}
-                      value={prefs?.[id]?.effort || ''}
-                      onChange={(e) => setField(id, 'effort', e.target.value)}
-                    >
-                      <option value="">Default</option>
-                      {options.map((level) => (
-                        <option key={level} value={level}>
-                          {level}
+                    <datalist id={'models-' + id}>
+                      {models[id]?.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
                         </option>
                       ))}
-                    </select>
+                    </datalist>
                   </div>
+                  {efforts.length > 0 && (
+                    <div className="field">
+                      <label htmlFor={'effort-' + id}>Thinking level</label>
+                      <select
+                        id={'effort-' + id}
+                        value={choiceFor(models[id], prefs[id]).effort}
+                        onChange={(e) => setPref(id, { effort: e.target.value })}
+                      >
+                        {!needsLevel && <option value="">Default</option>}
+                        {efforts.map((level) => (
+                          <option key={level} value={level}>
+                            {levelName(level)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
               )}
               {state === 'ready' ? (
@@ -115,7 +123,11 @@ export function Settings({ onClose, status, prefs, setPrefs, refresh, select }) 
                       : agent.description + ' in your terminal, then refresh.'}
                   </p>
                   {state === 'installed' && (
-                    <p>GhostCAD can detect the CLI. Sign-in is checked by Copilot when you send a prompt.</p>
+                    <p>
+                      {id === 'opencode'
+                        ? 'No provider is connected. OpenCode’s free models still work, with their own limits and data terms.'
+                        : 'GhostCAD can detect the CLI. Sign-in is checked by Copilot when you send a prompt.'}
+                    </p>
                   )}
                   {state !== 'offline' &&
                     [...(state === 'missing' ? [agent.install] : []), agent.login].map((cmd) => (
@@ -126,7 +138,7 @@ export function Settings({ onClose, status, prefs, setPrefs, refresh, select }) 
                     ))}
                   {state === 'installed' && (
                     <button className="secondary" onClick={() => select(id)}>
-                      Use GitHub Copilot
+                      Use {agent.name}
                       <ArrowRight size={15} />
                     </button>
                   )}
@@ -335,6 +347,8 @@ export function Help({ onClose }) {
           ['Axis views', 'Select X, Y or Z'],
           ['Measure', 'Ruler, then two surface points'],
           ['Section cut', 'Slice icon to inspect interiors'],
+          ['Exploded view', 'Explode icon to pull the pieces apart'],
+          ['X-ray', 'Display style menu'],
         ].map(([k, v]) => (
           <div key={k}>
             {k}

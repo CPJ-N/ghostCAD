@@ -119,6 +119,12 @@ export function validateRecipe(recipe) {
   return recipe
 }
 
+// Whether a part is joined from several bodies, which an exploded view can separate.
+export const separable = (recipe) =>
+  recipe
+    .filter((op) => !op.cut && op.type !== 'fillet' && op.type !== 'chamfer')
+    .reduce((n, op) => n + (op.repeat?.count ?? 1), 0) > 1
+
 const fmt = (n) => Number(n.toFixed(2))
 export function describeOperation(op) {
   const extras = []

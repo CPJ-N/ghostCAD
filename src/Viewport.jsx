@@ -21,9 +21,12 @@ import {
   RotateCcw,
   CircleHelp,
   LoaderCircle,
+  ScanEye,
+  Ungroup,
 } from 'lucide-react'
 import { basis, combinedFrame, defaultCamera, finishes, views } from './render.mjs'
 import { paint } from './canvas.mjs'
+import { spread } from '../cad/explode.mjs'
 import { Menu, Item, IconButton } from './controls.jsx'
 
 const swatches = {
@@ -33,7 +36,7 @@ const swatches = {
   Copper: '#c37c51',
   Sage: '#548c84',
 }
-const modes = { Shaded: Box, Edges: BoxSelect, Drawing: PenTool }
+const modes = { Shaded: Box, Edges: BoxSelect, 'X-ray': ScanEye, Drawing: PenTool }
 const mm = (n) => Number(n.toFixed(2)).toLocaleString('en-US', { maximumFractionDigits: 2 })
 const distance = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]))
 
@@ -185,7 +188,7 @@ function Divider({ split, setSplit, compare, part, onClose }) {
 }
 
 export function Viewport({
-  part,
+  part: whole,
   projectId,
   expanded,
   toggleExpand,
@@ -195,7 +198,18 @@ export function Viewport({
   canvasRef,
   compare,
   stopCompare,
+  canExplode,
+  getPieces,
+  onError,
+  cancel,
+  look,
 }) {
+  // Pieces of the part and how far apart they are, from 0 to 1.
+  const [explosion, setExplosion] = useState(null)
+  const part = useMemo(
+    () => (explosion?.amount && !compare ? spread(explosion.pieces, explosion.amount) : whole),
+    [whole, explosion, compare],
+  )
   const viewport = useRef(null)
   const otherCanvas = useRef(null)
   const [split, setSplit] = useState(50)
@@ -221,6 +235,46 @@ export function Viewport({
   const current =
     Object.keys(views).find((k) => views[k][0] === camera.yaw && views[k][1] === camera.pitch) || 'Custom'
   const ModeIcon = modes[mode]
+  look.current = { mode, color }
+  const latest = useRef(whole)
+  latest.current = whole
+  const opening = useRef(0)
+  function setAmount(amount) {
+    cancelAnimationFrame(opening.current)
+    setExplosion((old) => old && { ...old, amount })
+    setCamera((c) => ({ ...c, fit: undefined, offset: undefined }))
+  }
+  async function toggleExplode() {
+    cancelAnimationFrame(opening.current)
+    if (explosion) return closeExplode()
+    setPoints([])
+    setTool('Orbit')
+    setExplosion({ loading: true, amount: 0 })
+    try {
+      const pieces = await getPieces()
+      if (latest.current !== whole) return
+      if (pieces.length < 2) throw new Error('This part is one piece, so it cannot be exploded.')
+      const started = performance.now()
+      const time = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 650
+      const step = (now) => {
+        const t = Math.min(1, Math.max(0, now - started) / time)
+        setExplosion((old) => old && { pieces, amount: 1 - (1 - t) ** 3 })
+        interact()
+        if (t < 1) opening.current = requestAnimationFrame(step)
+      }
+      setCamera((c) => ({ ...c, fit: undefined, offset: undefined }))
+      opening.current = requestAnimationFrame(step)
+    } catch (e) {
+      if (latest.current !== whole) return
+      setExplosion(null)
+      onError(e)
+    }
+  }
+  function closeExplode() {
+    cancelAnimationFrame(opening.current)
+    setExplosion(null)
+    setCamera((c) => ({ ...c, fit: undefined, offset: undefined }))
+  }
   function setView(view) {
     const [yaw, pitch] = views[view]
     setCamera({ ...defaultCamera, yaw, pitch })
@@ -243,6 +297,8 @@ export function Viewport({
     }
   }, [])
   useLayoutEffect(() => {
+    cancelAnimationFrame(opening.current)
+    setExplosion(null)
     setPoints([])
     setTool('Orbit')
     setSplit(50)
@@ -253,7 +309,7 @@ export function Viewport({
     } else {
       setCamera((c) => ({ ...c, fit: undefined, offset: undefined, panX: 0, panY: 0, zoom: 1 }))
     }
-  }, [part, compare, projectId])
+  }, [whole, compare, projectId])
   useLayoutEffect(() => {
     const canvas = canvasRef.current
     const [w, h] = size
@@ -490,7 +546,7 @@ export function Viewport({
             <i />
             <IconButton
               title={compare ? 'End comparison to measure' : 'Measure distance'}
-              disabled={!!compare}
+              disabled={!!compare || !!explosion}
               active={tool === 'Measure'}
               onClick={() => selectTool(tool === 'Measure' ? 'Orbit' : 'Measure')}
             >
@@ -506,6 +562,20 @@ export function Viewport({
             >
               <Slice />
             </IconButton>
+            <IconButton
+              title={
+                compare
+                  ? 'End comparison for exploded view'
+                  : canExplode
+                    ? 'Explode'
+                    : 'This part is one piece'
+              }
+              disabled={!!compare || !canExplode || explosion?.loading}
+              active={!!explosion}
+              onClick={toggleExplode}
+            >
+              <Ungroup />
+            </IconButton>
             <IconButton title="Toggle grid" active={grid} onClick={() => setGrid(!grid)}>
               <Grid2X2 />
             </IconButton>
@@ -513,6 +583,31 @@ export function Viewport({
               {expanded ? <Minimize /> : <Maximize />}
             </IconButton>
           </div>
+          {explosion?.pieces && !compare && (
+            <div
+              className={'sectionBar explodeBar surface' + (section ? ' stacked' : '')}
+              role="group"
+              aria-label="Exploded view"
+            >
+              <Ungroup size={15} />
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                aria-label="Explode distance"
+                value={explosion.amount}
+                onChange={(e) => {
+                  interact()
+                  setAmount(Number(e.target.value))
+                }}
+              />
+              <span className="sectionValue">{Math.round(explosion.amount * 100)}%</span>
+              <IconButton title="Close exploded view" onClick={closeExplode}>
+                <X size={15} />
+              </IconButton>
+            </div>
+          )}
           {section && !compare && (
             <div className="sectionBar surface" role="group" aria-label="Cross-section plane">
               <div className="sectionAxes">
@@ -585,22 +680,22 @@ export function Viewport({
               <div className="properties surface">
                 <strong>Part properties</strong>
                 <div>
-                  Size (X × Y × Z)<b>{part.dimensions.map(mm).join(' × ')} mm</b>
+                  Size (X × Y × Z)<b>{whole.dimensions.map(mm).join(' × ')} mm</b>
                 </div>
                 <div>
-                  Surface area<b>{mm(part.area)} mm²</b>
+                  Surface area<b>{mm(whole.area)} mm²</b>
                 </div>
                 <div>
-                  Volume<b>{mm(part.volume / 1000)} cm³</b>
+                  Volume<b>{mm(whole.volume / 1000)} cm³</b>
                 </div>
                 <div>
-                  Triangles<b>{mm(part.triangles.length / 3)}</b>
+                  Triangles<b>{mm(whole.triangles.length / 3)}</b>
                 </div>
               </div>
             )}
             <button aria-label="Part properties" onClick={() => setDetails(!details)}>
               <Box size={15} />
-              {part.dimensions.map(mm).join(' × ')} mm{' '}
+              {whole.dimensions.map(mm).join(' × ')} mm{' '}
               {details ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
             </button>
           </div>
@@ -609,10 +704,15 @@ export function Viewport({
           </IconButton>
         </>
       )}
-      {busy && (
+      {(busy || explosion?.loading) && (
         <div className="building surface">
           <LoaderCircle className="spin" size={16} />
-          {busy}
+          {busy || 'Separating the pieces…'}
+          {cancel && (
+            <IconButton title="Cancel video" onClick={cancel}>
+              <X size={15} />
+            </IconButton>
+          )}
         </div>
       )}
     </main>

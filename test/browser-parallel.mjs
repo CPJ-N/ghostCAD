@@ -16,7 +16,7 @@ const app = await openApp(
       signal.addEventListener('abort', () => job.done || aborted.push(data.prompt))
     }),
 )
-const { page, click, send, dimensions, errors } = app
+const { page, click, chooseAgent, send, dimensions, errors } = app
 const agent = async (prompt) => {
   for (let i = 0; i < 100 && !pending.has(prompt); i++) await page.waitForTimeout(50)
   assert(pending.has(prompt), 'No request for ' + prompt)
@@ -24,6 +24,21 @@ const agent = async (prompt) => {
 }
 const row = (name) => page.locator('.projects section').filter({ hasText: name })
 try {
+  // Parts that finish together are built together.
+  const built = await page.evaluate(() =>
+    Promise.all(
+      Array.from({ length: 4 }, () => {
+        const worker = new Worker('./kernel.js')
+        return new Promise((resolve) => {
+          worker.onmessage = ({ data }) => resolve(data.error || 'built')
+          worker.onerror = () => resolve('failed to load')
+          worker.postMessage({ recipe: [{ type: 'sphere', radius: 5 }] })
+        }).finally(() => worker.terminate())
+      }),
+    ),
+  )
+  assert.deepEqual(built, Array(4).fill('built'))
+
   // A first design starts and reports what the agent is doing.
   await dimensions('146 × 90 × 104 mm')
   await click('New project')
@@ -41,8 +56,7 @@ try {
     .getByRole('button', { name: 'New project' })
     .last()
     .click()
-  await click('Choose agent')
-  await page.locator('.agentList .item').filter({ hasText: 'Claude Code' }).click()
+  await chooseAgent('Claude Code')
   await send('Make a spacer')
   const spacer = await agent('Make a spacer')
   assert.equal(spacer.data.provider, 'claude')
@@ -82,6 +96,17 @@ try {
   await click('Open projects')
   await row('Motor mount').locator('.projectName').click()
   assert.equal(await page.getByRole('textbox', { name: 'Design prompt' }).inputValue(), 'Unsent idea')
+
+  // Stop ends the agent, gives the prompt back and sends nothing by itself.
+  await send('Make a lid')
+  await agent('Make a lid')
+  pending.delete('Make a lid')
+  await click('Stop generation')
+  await page.getByRole('button', { name: 'Send prompt' }).waitFor()
+  await page.waitForTimeout(200)
+  assert.deepEqual(aborted, ['Make a spacer', 'Make a lid'])
+  assert(!pending.has('Make a lid'), 'Stop sent the prompt again')
+  assert.equal(await page.getByRole('textbox', { name: 'Design prompt' }).inputValue(), 'Make a lid')
   assert.deepEqual(errors, [])
   console.log('Parallel browser checks passed.')
 } finally {

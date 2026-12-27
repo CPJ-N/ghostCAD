@@ -1,6 +1,6 @@
 // Orthographic, depth-buffered CAD renderer. It also runs without WebGL, e.g. in
 // a desktop webview, on a remote desktop or when creating project thumbnails.
-import { Vector3 } from 'three'
+import { Vector3 } from 'three/src/math/Vector3.js'
 
 export const defaultCamera = { yaw: 0.56, pitch: 0.49, zoom: 1, panX: 0, panY: 0 }
 export const views = {
@@ -172,6 +172,117 @@ function raster(part, proj, w, h, section) {
   return { d, nx, ny, nz, back }
 }
 
+// The lines where two faces meet at a real corner. Faces do not share vertices
+// in the mesh, so match their borders by position and compare the normals.
+const edgeCache = new WeakMap()
+export function featureEdges(part) {
+  if (part.pieces)
+    return part.pieces.flatMap((piece) => {
+      const by = piece.offset.map((v) => v * part.amount)
+      return featureEdges(piece).map((edge) => edge.map((p) => p.map((v, i) => v + by[i])))
+    })
+  if (edgeCache.has(part)) return edgeCache.get(part)
+  const { vertices: v, normals: n, triangles: t } = part
+  const at = (i) => [v[i * 3], v[i * 3 + 1], v[i * 3 + 2]]
+  const name = (i) => at(i).map((x) => Math.round(x * 1000)).join()
+  const borders = new Map()
+  for (let i = 0; i < t.length; i += 3)
+    for (let k = 0; k < 3; k++) {
+      const a = t[i + k],
+        b = t[i + ((k + 1) % 3)],
+        key = Math.min(a, b) + ' ' + Math.max(a, b)
+      if (borders.has(key)) borders.set(key, null)
+      else borders.set(key, [a, b])
+    }
+  const lines = new Map()
+  for (const border of borders.values()) {
+    if (!border) continue
+    const [a, b] = border
+    const ends = [name(a), name(b)]
+    if (ends[0] === ends[1]) continue
+    const key = ends.sort().join(' ')
+    const first = lines.get(key)
+    if (!first) lines.set(key, { a, b, sharp: true })
+    else {
+      const other = name(first.a) === name(a) ? first.a : first.b
+      first.sharp = n[a * 3] * n[other * 3] + n[a * 3 + 1] * n[other * 3 + 1] + n[a * 3 + 2] * n[other * 3 + 2] < 0.94
+    }
+  }
+  const edges = [...lines.values()].filter((l) => l.sharp).map((l) => [at(l.a), at(l.b)])
+  edgeCache.set(part, edges)
+  return edges
+}
+
+// How much a part would absorb along each line of sight: its thickness there,
+// plus a little for each surface, more where it is seen edge-on.
+function xrayPixels(part, camera, w, h, { color = 'Blue', fill, section }) {
+  const proj = projection(part, camera, w, h, fill)
+  const { vertices: v, triangles: t } = part
+  const depth = new Float32Array(w * h).fill(-Infinity)
+  const thickness = new Float32Array(w * h),
+    surface = new Float32Array(w * h)
+  const p = new Float32Array(v.length)
+  for (let i = 0; i < v.length; i += 3) p.set(proj.point(v[i], v[i + 1], v[i + 2]), i)
+  const axis = section ? 'XYZ'.indexOf(section.axis) : 0
+  const side = section?.flip ? -1 : 1
+  const cutAt = section && part.center[axis] + (section.position - 0.5) * part.dimensions[axis]
+  for (let i = 0; i < t.length; i += 3) {
+    const [a, b, c] = [t[i] * 3, t[i + 1] * 3, t[i + 2] * 3].sort((m, n) => p[m + 1] - p[n + 1] || p[m] - p[n])
+    const ux = p[b] - p[a],
+      uy = p[b + 1] - p[a + 1],
+      uz = p[b + 2] - p[a + 2],
+      vx = p[c] - p[a],
+      vy = p[c + 1] - p[a + 1],
+      vz = p[c + 2] - p[a + 2]
+    const det = ux * vy - uy * vx
+    if (!det) continue
+    const dx = (uz * vy - uy * vz) / det,
+      dy = (ux * vz - uz * vx) / det
+    // Facing comes from the winding of the triangle, not from its sorted order.
+    const [q, r, s] = [t[i] * 3, t[i + 1] * 3, t[i + 2] * 3]
+    const front = (p[r] - p[q]) * (p[s + 1] - p[q + 1]) - (p[r + 1] - p[q + 1]) * (p[s] - p[q]) < 0 ? 1 : -1
+    const absorb = Math.min(8, Math.hypot(dx, dy, 1))
+    const [sa, sb, sc] = section ? [a, b, c].map((k) => (v[k + axis] - cutAt) * side) : [0, 0, 0]
+    const first = Math.max(0, Math.ceil(p[a + 1])),
+      end = Math.min(h, Math.ceil(p[c + 1]))
+    // Half-open spans between the same end points for both neighbors of an
+    // edge, so that every pixel is counted exactly once for each surface.
+    for (let y = first; y < end; y++) {
+      const long = p[a] + ((y - p[a + 1]) / vy) * vx
+      const short =
+        y < p[b + 1]
+          ? p[a] + ((y - p[a + 1]) / uy) * ux
+          : p[b] + ((y - p[b + 1]) / (p[c + 1] - p[b + 1])) * (p[c] - p[b])
+      const x1 = Math.min(w, Math.ceil(Math.max(long, short)))
+      for (let x = Math.max(0, Math.ceil(Math.min(long, short))); x < x1; x++) {
+        if (section) {
+          const f = ((x - p[a]) * vy - (y - p[a + 1]) * vx) / det,
+            g = (ux * (y - p[a + 1]) - uy * (x - p[a])) / det
+          if ((1 - f - g) * sa + f * sb + g * sc > 0) continue
+        }
+        const z = p[a + 2] + (x - p[a]) * dx + (y - p[a + 1]) * dy
+        const j = y * w + x
+        thickness[j] += z * front
+        surface[j] += absorb
+        if (z > depth[j]) depth[j] = z
+      }
+    }
+  }
+  const [dark, mid] = palettes[color] || palettes.Blue
+  const pixels = new Uint8ClampedArray(w * h * 4)
+  const reach = (part.pieces ? Math.max(...part.pieces[0].whole) : Math.max(...part.dimensions)) * proj.s
+  for (let j = 0; j < surface.length; j++) {
+    if (!surface[j]) continue
+    // A cut-open part has no closed thickness, so use its surfaces alone.
+    const solid = section ? 0 : clamp(thickness[j] / reach, 0, 1.8)
+    const tau = 1.05 * solid + (section ? 0.13 : 0.045) * surface[j]
+    const tone = clamp(tau / 2.4)
+    for (let k = 0; k < 3; k++) pixels[j * 4 + k] = mid[k] + (dark[k] - mid[k]) * tone
+    pixels[j * 4 + 3] = 255 * (1 - Math.exp(-tau))
+  }
+  return { pixels, proj, depth }
+}
+
 function samples(radius, count) {
   const result = []
   for (let i = 0; i < count; i++) {
@@ -186,6 +297,7 @@ function samples(radius, count) {
 export function renderPixels(part, camera, width, height, options = {}) {
   const { mode = 'Shaded', color = 'Blue', fill, quick = false, section = null } = options
   const activeSection = section && section.position >= 0 && section.position < 1 ? section : null
+  if (mode === 'X-ray') return xrayPixels(part, camera, width, height, { color, fill, section: activeSection })
   const proj = projection(part, camera, width, height, fill)
   const { x: right, y: up, z: eye } = proj
   const { d, nx, ny, nz, back } = raster(part, proj, width, height, activeSection)

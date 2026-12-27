@@ -209,6 +209,10 @@ test('local bridge rejects foreign origins, unexpected hosts and oversized reque
   let calls = 0
   const handler = createHandler(3210, {
     listProviders: async () => ({ codex: 'ready' }),
+    listModels: async (id) => {
+      if (id !== 'codex') throw new Error('Unknown agent.')
+      return [{ id: 'gpt-a', name: 'GPT A', efforts: [] }]
+    },
     generate: async (data, { onProgress }) => {
       calls++
       if (data.prompt === 'quiet failure') throw new Error('No login.')
@@ -273,6 +277,10 @@ test('local bridge rejects foreign origins, unexpected hosts and oversized reque
   const late = await post({}, JSON.stringify({ prompt: 'late failure' }))
   assert.deepEqual(late.lines, [{ progress: { phase: 'thinking' } }, { error: 'Stopped early.' }])
   assert.deepEqual((await post({}, '', 'GET', '/api/providers')).data, { codex: 'ready' })
+  const list = await post({}, '', 'GET', '/api/models?agent=codex')
+  assert.deepEqual([list.status, list.data], [200, [{ id: 'gpt-a', name: 'GPT A', efforts: [] }]])
+  assert.equal((await post({}, '', 'GET', '/api/models?agent=other')).status, 400)
+  assert.equal((await post({ 'x-ghostcad': undefined }, '', 'GET', '/api/models?agent=codex')).status, 403)
 })
 
 test('conversation handoff uses the selected branch, including questions but no future versions', () => {
@@ -338,14 +346,14 @@ test('optional model and effort flags are validated and forwarded only when set'
     generate({ ...request, provider: 'codex', model: 'bad;rm -rf /' }, { run }),
     /Invalid model/,
   )
-  await assert.rejects(
-    generate({ ...request, provider: 'claude', effort: 'extreme' }, { run }),
-    /Invalid reasoning effort/,
-  )
-  await assert.rejects(
-    generate({ ...request, provider: 'codex', effort: 'max' }, { run }),
-    /Invalid reasoning effort/,
-  )
+  // Efforts differ by model, so the CLI judges the level. Only its shape is checked here.
+  await generate({ ...request, provider: 'codex', effort: 'ultra' }, { run })
+  assert(seen[2].args.includes('model_reasoning_effort="ultra"'))
+  for (const effort of ['high" evil="1', '--yolo', 'x'.repeat(40)])
+    await assert.rejects(
+      generate({ ...request, provider: 'claude', effort }, { run }),
+      /Invalid reasoning effort/,
+    )
 })
 
 test('imported projects sanitize invalid parent references and preserve model metadata', () => {

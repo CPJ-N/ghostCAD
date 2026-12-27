@@ -1,22 +1,30 @@
 {
   "name": "ghostcad",
+  "productName": "GhostCAD",
   "version": "0.1.0",
+  "description": "A CAD workspace for the AI agents you already use",
+  "author": "GhostCAD contributors",
   "private": true,
   "license": "MIT",
   "type": "module",
+  "main": "desktop/main.mjs",
   "engines": {
     "node": ">=22.13"
   },
   "scripts": {
+    "desktop": "npm run build && electron .",
     "dev": "node server/index.mjs --dev",
     "build": "node server/build.mjs",
     "start": "node server/index.mjs",
+    "package": "npm run build && electron-builder --publish never",
     "test": "node --test test/*.test.mjs",
-    "test:browser": "npm run build && node test/browser.mjs && node test/browser-parallel.mjs",
-    "test:bundle": "npm run build && node test/packaged.mjs"
+    "test:browser": "npm run build && node test/browser.mjs && node test/browser-parallel.mjs && node test/browser-models.mjs && node test/browser-views.mjs",
+    "test:bundle": "npm run build && node test/packaged.mjs",
+    "test:desktop": "npm run build && node test/desktop-app.mjs"
   },
   "dependencies": {
     "lucide-react": "0.577.0",
+    "mediabunny": "1.66.8",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "replicad": "0.23.1",
@@ -24,7 +32,43 @@
     "three": "0.180.0"
   },
   "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
     "playwright": "1.65.1"
+  },
+  "build": {
+    "appId": "io.github.cpj-n.ghostcad",
+    "productName": "GhostCAD",
+    "directories": {
+      "output": "release",
+      "buildResources": "desktop"
+    },
+    "files": [
+      "dist/{index.html,app.js,app.css,ghost.svg,kernel.js,samples.js}",
+      "desktop/*.mjs",
+      "server/{agents,http,providers,stream}.mjs",
+      "cad/{conversation,recipe}.mjs",
+      "LICENSE",
+      "THIRD_PARTY_NOTICES.txt",
+      "!node_modules"
+    ],
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.graphics-design",
+      "icon": "desktop/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Graphics",
+      "icon": "desktop/icon.png"
+    }
   }
 }

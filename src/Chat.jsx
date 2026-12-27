@@ -17,6 +17,7 @@ import {
   RotateCcw,
 } from 'lucide-react'
 import { AgentIcon, IconButton, Menu, Item, RunStatus } from './controls.jsx'
+import { ModelPicker } from './ModelPicker.jsx'
 import { agents, filename, statusText } from './model.mjs'
 import { describeOperation, diffRecipes } from '../cad/recipe.mjs'
 import { Thumbnail } from './Viewport.jsx'
@@ -129,10 +130,9 @@ function RecipeView({ version, compare, beforeVersion }) {
 
 export default function Chat({
   project,
-  status,
+  picker,
   version,
   provider,
-  changeProvider,
   submit,
   stop,
   busy,
@@ -335,36 +335,12 @@ export default function Chat({
                 Import project
               </Item>
             </Menu>
-            <Menu
-              label="Choose agent"
-              buttonClass="agentSelect"
-              align="above agentList"
-              trigger={
-                <>
-                  <AgentIcon id={provider} size={17} />
-                  {agents[provider].name}
-                </>
-              }
-            >
-              <div className="menuLabel">AI agents</div>
-              {Object.entries(agents).map(([id, a]) => (
-                <Item
-                  key={id}
-                  checked={provider === id}
-                  icon={<AgentIcon id={id} size={18} />}
-                  onClick={() => changeProvider(id)}
-                >
-                  {a.name}
-                  <small>{statusText[status[id]] || a.description}</small>
-                </Item>
-              ))}
-              <hr />
-              <Item icon={<Settings2 size={17} />} onClick={() => openModal('settings')}>
-                Agent settings
-              </Item>
-            </Menu>
+            <ModelPicker {...picker} done={() => inputRef.current?.focus()} />
             {run ? (
+              // Two separate elements: if Stop turned into Send during the
+              // click, the same click would send the restored prompt again.
               <button
+                key="stop"
                 type="button"
                 className="send"
                 aria-label="Stop generation"
@@ -375,6 +351,7 @@ export default function Chat({
               </button>
             ) : (
               <button
+                key="send"
                 type="submit"
                 className="send"
                 title="Send prompt"

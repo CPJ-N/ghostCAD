@@ -15,7 +15,7 @@ const app = await openApp(async (data) => {
     ],
   }
 })
-const { page, click, send, dimensions, errors } = app
+const { page, click, chooseAgent, send, dimensions, errors } = app
 try {
   const scene = page.locator('canvas.scene')
   await dimensions('146 × 90 × 104 mm')
@@ -35,12 +35,11 @@ try {
   await send('Make a new plate, 70 by 40 by 8')
   await dimensions('70 × 40 × 8 mm')
   assert.equal(requests[0].history.length, 1)
-  await click('Choose agent')
-  await page.locator('.agentList .item').filter({ hasText: 'Claude Code' }).click()
+  await chooseAgent('Claude Code')
   await click('Agent settings')
   const settingsDialog = page.getByRole('dialog', { name: 'Agent settings' })
   await settingsDialog.getByLabel('Model', { exact: true }).nth(1).fill('sonnet')
-  await settingsDialog.getByLabel('Effort', { exact: true }).nth(1).selectOption('high')
+  await settingsDialog.getByLabel('Thinking level', { exact: true }).nth(1).selectOption('high')
   await click('Done')
   await send('Drill a 20 mm center bore')
   await page.getByText('motor_mount_v4.step', { exact: false }).waitFor()
@@ -65,8 +64,7 @@ try {
   assert.match(await readFile(await file.path(), 'utf8'), /^ISO-10303-21;/)
   await page.setViewportSize({ width: 390, height: 844 })
   await click('New project')
-  await click('Choose agent')
-  await page.locator('.agentList .item').filter({ hasText: 'Local templates' }).click()
+  await chooseAgent('Local templates')
   await send('Plate 100 x 80 x 6 with 4 mm holes')
   await scene.waitFor()
   await click('Expand viewport')

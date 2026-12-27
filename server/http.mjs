@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { generate, listProviders } from './providers.mjs'
+import { generate, listModels, listProviders } from './providers.mjs'
 
 const routes = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -11,7 +11,7 @@ const routes = {
   '/ghost.svg': ['ghost.svg', 'image/svg+xml'],
 }
 
-export function createHandler(port, providers = { generate, listProviders }) {
+export function createHandler(port, providers = { generate, listModels, listProviders }) {
   const hosts = new Set(['localhost:' + port, '127.0.0.1:' + port])
   return async function handler(req, res) {
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -29,7 +29,7 @@ export function createHandler(port, providers = { generate, listProviders }) {
     const { host, origin } = req.headers
     if (!hosts.has(host) || (origin && origin !== 'http://' + host))
       return send(403, { error: 'Local access only.' })
-    const path = req.url.split('?')[0]
+    const [path, query] = req.url.split('?')
     if (req.method === 'GET' && Object.hasOwn(routes, path)) {
       const [file, type] = routes[path]
       // Embind creates named bindings at runtime. Isolate that capability
@@ -39,7 +39,6 @@ export function createHandler(port, providers = { generate, listProviders }) {
           'Content-Security-Policy',
           "default-src 'none'; script-src 'unsafe-eval'; connect-src 'none'",
         )
-        res.setHeader('Cache-Control', 'private, max-age=60')
       }
       try {
         const data = await readFile(new URL('../dist/' + file, import.meta.url))
@@ -52,6 +51,13 @@ export function createHandler(port, providers = { generate, listProviders }) {
     }
     if (req.headers['x-ghostcad'] !== '1') return send(403, { error: 'Open GhostCAD locally.' })
     if (req.method === 'GET' && path === '/api/providers') return send(200, await providers.listProviders())
+    if (req.method === 'GET' && path === '/api/models') {
+      try {
+        return send(200, await providers.listModels(new URLSearchParams(query).get('agent')))
+      } catch (e) {
+        return send(400, { error: e.message })
+      }
+    }
     if (req.method !== 'POST' || path !== '/api/generate') return send(404, { error: 'Not found.' })
     if (origin !== 'http://' + host || req.headers['content-type'] !== 'application/json')
       return send(403, { error: 'Expected a local JSON request.' })

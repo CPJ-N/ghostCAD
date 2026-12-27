@@ -16,6 +16,11 @@ export async function getProviders() {
   return response.json()
 }
 
+export async function getModels(id) {
+  const response = await request('models?agent=' + id)
+  return response.ok ? response.json() : []
+}
+
 export async function requestPart(data, signal, onProgress) {
   return readReply(
     await request('generate', { method: 'POST', body: JSON.stringify(data), signal }),

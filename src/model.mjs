@@ -13,6 +13,30 @@ export const agents = {
     install: 'npm install -g @anthropic-ai/claude-code',
     description: 'Use your Claude account',
   },
+  antigravity: {
+    name: 'Antigravity',
+    login: 'agy login',
+    install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    description: 'Sign in with Google',
+  },
+  grok: {
+    name: 'Grok Build',
+    login: 'grok login',
+    install: 'npm install -g @xai-official/grok',
+    description: 'Sign in with your xAI account',
+  },
+  opencode: {
+    name: 'OpenCode',
+    login: 'opencode auth login',
+    install: 'npm install -g opencode-ai',
+    description: 'Connect a provider',
+  },
+  muse: {
+    name: 'Muse Code',
+    login: 'muse login',
+    install: 'curl -fsSL https://dev.meta.ai/install.sh | bash',
+    description: 'Sign in with Meta',
+  },
   copilot: {
     name: 'GitHub Copilot',
     login: 'copilot login',
@@ -22,6 +46,12 @@ export const agents = {
   paste: { name: 'Other AI chat', description: 'Copy prompt and paste JSON' },
   local: { name: 'Local templates', description: 'Offline · four part families' },
 }
+
+// The agents that run as a CLI on this computer.
+export const agentIds = Object.keys(agents).filter((id) => agents[id].login)
+export const usable = (state) => state === 'ready' || state === 'installed'
+export const firstAgent = (status) =>
+  agentIds.find((id) => status[id] === 'ready') ?? agentIds.find((id) => usable(status[id])) ?? 'paste'
 
 export const statusText = {
   installed: 'CLI installed',
@@ -184,7 +214,7 @@ export function unpackProject(raw) {
           ? t.parent
           : null,
       ...(typeof t.model === 'string' && modelPattern.test(t.model) ? { model: t.model } : {}),
-      ...(typeof t.effort === 'string' && efforts.includes(t.effort) ? { effort: t.effort } : {}),
+      ...(typeof t.effort === 'string' && effortPattern.test(t.effort) ? { effort: t.effort } : {}),
     }
   })
   return {
@@ -196,31 +226,73 @@ export function unpackProject(raw) {
   }
 }
 
-export const modelPattern = /^[a-zA-Z0-9._:/-]{1,80}$/
-export const efforts = ['low', 'medium', 'high', 'xhigh', 'max']
-export const agentEfforts = {
-  codex: ['low', 'medium', 'high', 'xhigh'],
-  claude: ['low', 'medium', 'high', 'xhigh', 'max'],
+const modelPattern = /^[a-zA-Z0-9][a-zA-Z0-9._:/@+~-]{0,99}$/
+const effortPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,19}$/
+
+// The efforts a model accepts. A defaultEffort marks models that always need
+// one, because the CLI takes it as part of the model's name. For the CLI's default or a typed name the model
+// is unknown, so offer the levels that all listed models share.
+export function effortsFor(models = [], id) {
+  const model = models.find((m) => m.id === id)
+  if (model) return model.efforts
+  if (models.some((m) => m.defaultEffort)) return []
+  const [first = [], ...rest] = models.map((m) => m.efforts).filter((levels) => levels.length)
+  return first.filter((level) => rest.every((levels) => levels.includes(level)))
 }
+
+// The saved choice for an agent, without anything its CLI would refuse.
+export function choiceFor(models, { model = '', effort = '' } = {}) {
+  const valid = modelPattern.test(model) ? model : ''
+  const standard = models?.find((m) => m.id === valid)?.defaultEffort ?? ''
+  return { model: valid, effort: !models || effortsFor(models, valid).includes(effort) ? effort : standard }
+}
+
+export const levelName = (effort) =>
+  effort === 'xhigh' ? 'Extra' : effort.charAt(0).toUpperCase() + effort.slice(1)
+
+export function choiceLabel(provider, models, { model, effort }) {
+  const name = models?.find((m) => m.id === model)?.name ?? model
+  return [name || agents[provider].name, levelName(effort)].filter(Boolean).join(' ')
+}
+
+export function searchModels(models, query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  return models.filter((m) => {
+    const text = [m.name, m.id, m.provider].join(' ').toLowerCase()
+    return words.every((word) => text.includes(word))
+  })
+}
+
 export const prefsKey = 'ghostcad.prefs.v1'
 export function loadPrefs() {
+  let saved
   try {
-    const raw = JSON.parse(localStorage.getItem(prefsKey))
-    if (raw && typeof raw === 'object') {
-      const out = {}
-      for (const id of Object.keys(agentEfforts)) {
-        const entry = raw[id]
-        const model = typeof entry?.model === 'string' && modelPattern.test(entry.model) ? entry.model : ''
-        const effort =
-          typeof entry?.effort === 'string' && agentEfforts[id].includes(entry.effort) ? entry.effort : ''
-        out[id] = { model, effort }
-      }
-      return out
-    }
+    saved = JSON.parse(localStorage.getItem(prefsKey))
   } catch {
     /* Storage may be unavailable. */
   }
-  return { codex: { model: '', effort: '' }, claude: { model: '', effort: '' } }
+  const read = (value, pattern) => (typeof value === 'string' && pattern.test(value) ? value : '')
+  return Object.fromEntries(
+    agentIds.map((id) => [
+      id,
+      { model: read(saved?.[id]?.model, modelPattern), effort: read(saved?.[id]?.effort, effortPattern) },
+    ]),
+  )
+}
+
+export const favoritesKey = 'ghostcad.favorites.v1'
+export function loadFavorites() {
+  try {
+    return JSON.parse(localStorage.getItem(favoritesKey)).filter(
+      (f) => agentIds.includes(f?.agent) && modelPattern.test(f.model) && typeof f.name === 'string',
+    )
+  } catch {
+    return []
+  }
+}
+export function toggleFavorite(favorites, entry) {
+  const others = favorites.filter((f) => f.agent !== entry.agent || f.model !== entry.model)
+  return others.length < favorites.length ? others : [...favorites, entry]
 }
 
 export const storeKey = 'ghostcad.workspace.v1'

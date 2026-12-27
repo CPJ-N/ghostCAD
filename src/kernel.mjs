@@ -33,7 +33,7 @@ export async function compute(recipe, format, signal) {
     }
     if (signal?.aborted) return stop()
     signal?.addEventListener('abort', stop, { once: true })
-    worker.onmessage = ({ data }) => done(data.blob || data.part, data.error)
+    worker.onmessage = ({ data }) => done(data.blob || data.pieces || data.part, data.error)
     worker.onerror = () => done(null, 'CAD engine failed. Reload the app and try again.')
     worker.postMessage({ recipe, format })
   })

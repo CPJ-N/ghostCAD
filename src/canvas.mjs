@@ -1,4 +1,9 @@
-import { renderPixels, defaultCamera } from './render.mjs'
+import { featureEdges, renderPixels, defaultCamera } from './render.mjs'
+
+const newCanvas = (width, height) =>
+  typeof document === 'undefined'
+    ? new OffscreenCanvas(width, height)
+    : Object.assign(document.createElement('canvas'), { width, height })
 
 function path(ctx, p, q) {
   ctx.moveTo(p[0], p[1])
@@ -75,22 +80,40 @@ function shadow(ctx, part, proj, ratio, quick) {
   ctx.restore()
 }
 
+// Inner and hidden edges stay visible through an X-ray.
+function xrayEdges(ctx, part, proj, ratio, section) {
+  const axis = 'XYZ'.indexOf(section?.axis)
+  const cutAt = section && part.center[axis] + (section.position - 0.5) * part.dimensions[axis]
+  ctx.save()
+  ctx.beginPath()
+  for (const edge of featureEdges(part)) {
+    if (section && edge.some((p) => (p[axis] - cutAt) * (section.flip ? -1 : 1) > 0.01)) continue
+    path(ctx, proj.point(...edge[0]), proj.point(...edge[1]))
+  }
+  ctx.lineWidth = ratio * 0.9
+  ctx.lineCap = 'round'
+  ctx.strokeStyle = 'rgba(16,33,64,0.5)'
+  ctx.stroke()
+  ctx.restore()
+}
+
 export function paint(canvas, part, camera = defaultCamera, options = {}) {
   const { width, height } = canvas,
     ratio = options.ratio || 1
   const ctx = canvas.getContext('2d')
-  const { pixels, proj, depth } = renderPixels(
-    part,
-    { ...camera, fit: camera.fit ? camera.fit * ratio : undefined },
-    width,
-    height,
-    options,
-  )
-  const temp = document.createElement('canvas')
-  temp.width = width
-  temp.height = height
-  const c = temp.getContext('2d')
-  c.putImageData(new ImageData(pixels, width, height), 0, 0)
+  const xray = options.xray ?? Number(options.mode === 'X-ray')
+  // While one style fades into the other, both are drawn.
+  const layers = [
+    ...(xray ? [{ mode: 'X-ray', alpha: 1 }] : []),
+    ...(xray < 1 ? [{ mode: options.mode === 'X-ray' ? 'Shaded' : options.mode, alpha: 1 - xray }] : []),
+  ].map((layer) => {
+    const view = { ...camera, fit: camera.fit ? camera.fit * ratio : undefined }
+    const image = renderPixels(part, view, width, height, { ...options, mode: layer.mode })
+    const canvas = newCanvas(width, height)
+    canvas.getContext('2d').putImageData(new ImageData(image.pixels, width, height), 0, 0)
+    return { ...layer, ...image, canvas }
+  })
+  const { proj, depth } = layers[0]
   ctx.clearRect(0, 0, width, height)
   if (!options.thumbnail) {
     const bg = ctx.createLinearGradient(0, 0, 0, height)
@@ -99,8 +122,16 @@ export function paint(canvas, part, camera = defaultCamera, options = {}) {
     ctx.fillStyle = bg
     ctx.fillRect(0, 0, width, height)
     if (options.grid) grid(ctx, width, height, proj, camera.frame || part, ratio)
+    // Light passes through, and a dark shadow behind would hide the inside.
+    ctx.globalAlpha = 1 - 0.75 * xray
     shadow(ctx, part, proj, ratio, options.quick)
+    ctx.globalAlpha = 1
   }
-  ctx.drawImage(temp, 0, 0)
+  for (const layer of layers) {
+    ctx.globalAlpha = layer.alpha
+    ctx.drawImage(layer.canvas, 0, 0)
+    if (layer.mode === 'X-ray' && !options.thumbnail) xrayEdges(ctx, part, proj, ratio, options.section)
+  }
+  ctx.globalAlpha = 1
   return { proj, depth, ratio, width, height }
 }

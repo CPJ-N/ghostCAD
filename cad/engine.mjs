@@ -1,4 +1,5 @@
 import {
+  cast,
   getOC,
   sketchCircle,
   Sketcher,
@@ -10,6 +11,7 @@ import {
   measureArea,
 } from 'replicad'
 import { validateRecipe } from './recipe.mjs'
+import { explode } from './explode.mjs'
 
 function sketch(points, plane = 'XY') {
   const pen = new Sketcher(plane).movePointerTo(points[0])
@@ -75,7 +77,8 @@ const axes = [
   [0, 1, 0],
   [0, 0, 1],
 ]
-export function buildPart(recipe) {
+// onJoin receives each added body and the solid it is about to be joined to.
+export function buildPart(recipe, onJoin) {
   validateRecipe(recipe)
   let solid
   for (const [i, op] of recipe.entries()) {
@@ -113,7 +116,10 @@ export function buildPart(recipe) {
           const before = measureVolume(solid)
           solid = solid.cut(feature)
           if (measureVolume(solid) >= before) throw new Error('The cut missed the part.')
-        } else solid = solid ? solid.fuse(feature) : feature
+        } else {
+          if (solid) onJoin?.(feature, solid)
+          solid = solid ? solid.fuse(feature) : feature
+        }
       }
     } catch (error) {
       throw new Error(
@@ -130,6 +136,41 @@ export function buildPart(recipe) {
   }
   validateSolid(solid)
   return solid
+}
+
+function solidsOf(shape) {
+  const oc = getOC()
+  const { TopAbs_SOLID, TopAbs_SHAPE } = oc.TopAbs_ShapeEnum
+  const found = new oc.TopExp_Explorer_2(shape.wrapped, TopAbs_SOLID, TopAbs_SHAPE)
+  const result = []
+  for (; found.More(); found.Next()) result.push(cast(found.Current()))
+  found.delete()
+  return result
+}
+
+// Splits the finished part into the bodies it was joined from. Material belongs
+// to the last feature that filled that space, so the pieces never overlap and
+// add up to the part, with every later cut and edge finish in place.
+export function buildPieces(recipe) {
+  const added = []
+  let rest = buildPart(recipe, (feature, before) => added.push(feature.cut(before)))
+  const total = measureVolume(rest)
+  const pieces = []
+  const add = (shape, whole) => {
+    const own = measureVolume(shape)
+    if (own < total * 1e-7) return false
+    pieces.unshift({ ...inspect(shape), small: own < whole * 0.02 })
+    return true
+  }
+  for (const body of added.reverse()) {
+    if (!solidsOf(body).length) continue
+    const whole = measureVolume(body)
+    for (const shape of solidsOf(rest.intersect(body))) if (add(shape, whole)) rest = rest.cut(shape)
+  }
+  solidsOf(rest)
+    .sort((a, b) => measureVolume(a) - measureVolume(b))
+    .forEach((shape) => add(shape, total * 0.05))
+  return explode([...pieces.filter((p) => !p.small), ...pieces.filter((p) => p.small)])
 }
 
 // Check the B-rep before allowing a version to enter history or leave as STEP.

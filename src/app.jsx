@@ -14,6 +14,8 @@ import {
   SquarePen,
   TriangleAlert,
   BoxSelect,
+  Film,
+  Ungroup,
 } from 'lucide-react'
 import { Dialog, IconButton, Menu, Item } from './controls.jsx'
 import { Examples, Settings, PasteDialog, Projects, Help } from './Dialogs.jsx'
@@ -21,25 +23,32 @@ import Chat from './Chat.jsx'
 import { Viewport } from './Viewport.jsx'
 import {
   addProject,
+  agentIds,
   agents,
-  agentEfforts,
   appendTurn,
+  choiceFor,
   contextFor,
   filename,
   finishRun,
+  firstAgent,
   loadPrefs,
   loadWorkspace,
   maxRuns,
-  modelPattern,
   prefsKey,
   storeKey,
   newProject,
   unpackProject,
   templateReply,
   uid,
+  usable,
+  favoritesKey,
+  loadFavorites,
+  toggleFavorite,
 } from './model.mjs'
-import { getProviders, requestPart } from './bridge.mjs'
+import { getModels, getProviders, requestPart } from './bridge.mjs'
 import { fromSample, compute } from './kernel.mjs'
+import { makeVideo } from './video.mjs'
+import { separable } from '../cad/recipe.mjs'
 import { parseReply } from '../cad/conversation.mjs'
 import './app.css'
 
@@ -55,7 +64,10 @@ function download(blob, name) {
 }
 
 const localFile = location.protocol === 'file:'
-const initialStatus = localFile ? 'offline' : 'checking'
+// The desktop app on a Mac puts the window buttons in the header.
+if (location.protocol === 'ghostcad:' && /Mac/.test(navigator.userAgent))
+  document.documentElement.classList.add('macWindow')
+const everyAgent = (state) => Object.fromEntries(agentIds.map((id) => [id, state]))
 
 function App() {
   const [workspace, setWorkspace] = useState(loadWorkspace)
@@ -73,13 +85,11 @@ function App() {
   const [modal, setModal] = useState('')
   const [exporting, setExporting] = useState('')
   const [expanded, setExpanded] = useState(false)
-  const [status, setStatus] = useState({
-    codex: initialStatus,
-    claude: initialStatus,
-    copilot: initialStatus,
-  })
+  const [status, setStatus] = useState(() => everyAgent(localFile ? 'offline' : 'checking'))
+  const [models, setModels] = useState({})
   const [provider, setProvider] = useState(localFile ? 'local' : 'codex')
   const [prefs, setPrefs] = useState(loadPrefs)
+  const [favorites, setFavorites] = useState(loadFavorites)
   const [saved, setSaved] = useState(true)
   const [loading, setLoading] = useState(false)
   const [compare, setCompare] = useState(null)
@@ -90,6 +100,9 @@ function App() {
   const agentChosen = useRef(false)
   const parts = useRef(new Map())
   const controllers = useRef(new Map())
+  const pieces = useRef(new Map())
+  const video = useRef(null)
+  const look = useRef({})
   const viewing = useRef(null)
   viewing.current = { project: current, version: version?.id }
   const inputRef = useRef(null),
@@ -102,6 +115,7 @@ function App() {
   const busy = !!run || !!exporting || comparing
   const getPart = (t) => (t?.sample ? fromSample(t.sample) : parts.current.get(t?.id))
   const part = getPart(version)
+  const canExplode = !!version && separable(version.recipe)
   function remember(id, mesh) {
     const cache = parts.current
     cache.set(id, mesh)
@@ -198,10 +212,11 @@ function App() {
   useEffect(() => {
     try {
       localStorage.setItem(prefsKey, JSON.stringify(prefs))
+      localStorage.setItem(favoritesKey, JSON.stringify(favorites))
     } catch {
       /* Storage may be unavailable. */
     }
-  }, [prefs])
+  }, [prefs, favorites])
   useEffect(() => {
     if (!notice) return
     const id = setTimeout(() => setNotice(null), notice.project ? 9000 : 5000)
@@ -236,43 +251,48 @@ function App() {
   }, [modal])
   async function refresh() {
     if (localFile) return
-    setStatus({ codex: 'checking', claude: 'checking', copilot: 'checking' })
+    setStatus(everyAgent('checking'))
     try {
       const result = await getProviders()
       setStatus(result)
-      if (!agentChosen.current)
-        setProvider(
-          result.codex === 'ready'
-            ? 'codex'
-            : result.claude === 'ready'
-              ? 'claude'
-              : result.copilot === 'installed'
-                ? 'copilot'
-                : 'paste',
-        )
+      if (!agentChosen.current) setProvider(firstAgent(result))
+      for (const id of agentIds.filter((id) => usable(result[id]))) loadModels(id)
     } catch {
-      setStatus({ codex: 'offline', claude: 'offline', copilot: 'offline' })
+      setStatus(everyAgent('offline'))
       if (!agentChosen.current) setProvider('local')
     }
   }
   useEffect(() => {
     refresh()
   }, [])
-  function changeProvider(id) {
-    if (status[id] && !['ready', 'installed'].includes(status[id])) {
+  function loadModels(id) {
+    getModels(id)
+      .catch(() => [])
+      .then((list) => setModels((old) => ({ ...old, [id]: list })))
+  }
+  function setPref(id, change) {
+    setPrefs((old) => ({ ...old, [id]: { ...old[id], ...change } }))
+  }
+  function choose(id, change) {
+    if (status[id] && !usable(status[id])) {
       setModal('settings')
-      return
+      return false
     }
     agentChosen.current = true
-    fail(current, null)
-    setModal('')
+    if (id !== provider) fail(current, null)
     setProvider(id)
+    if (change && status[id]) setPref(id, change)
+    return true
+  }
+  function changeProvider(id) {
+    if (!choose(id)) return
+    setModal('')
     inputRef.current?.focus()
   }
   async function submit(pasted, retry = false) {
     const query = text.trim()
     if (!query || busy) return
-    if (status[provider] && !['ready', 'installed'].includes(status[provider])) {
+    if (status[provider] && !usable(status[provider])) {
       setModal('settings')
       return
     }
@@ -291,13 +311,7 @@ function App() {
     setModal('')
     const id = project.id
     const local = provider === 'local' || !!pasted
-    const meta =
-      !local && agentEfforts[provider]
-        ? {
-            model: modelPattern.test(prefs?.[provider]?.model || '') ? prefs[provider].model : '',
-            effort: agentEfforts[provider].includes(prefs?.[provider]?.effort) ? prefs[provider].effort : '',
-          }
-        : {}
+    const meta = local ? {} : choiceFor(models[provider], prefs[provider])
     const job = {
       id: uid(),
       project: id,
@@ -379,10 +393,47 @@ function App() {
     const result = templateReply(s.prompt)
     const next = appendTurn(newProject(), s.prompt, 'local', result)
     create(next)
-    if (!status[provider] || !['ready', 'installed'].includes(status[provider])) changeProvider('local')
+    if (!usable(status[provider])) changeProvider('local')
+  }
+  // The bodies of a version, for the exploded view. Built once, when needed.
+  function getPieces({ id, recipe }) {
+    const cache = pieces.current
+    if (!cache.has(id)) {
+      const job = compute(recipe, 'pieces')
+      cache.set(id, job)
+      job.catch(() => cache.delete(id))
+      if (cache.size > 8) cache.delete(cache.keys().next().value)
+    }
+    return cache.get(id)
+  }
+  async function exportVideo(kind, name) {
+    const job = (video.current = new AbortController())
+    try {
+      const scene = {
+        kind,
+        part,
+        ...look.current,
+        pieces: kind === 'exploded' ? await getPieces(version) : null,
+      }
+      if (scene.pieces?.length === 1) throw new Error('This part is one piece, so it cannot be exploded.')
+      let shown = 0
+      const file = await makeVideo(scene, {
+        signal: job.signal,
+        onProgress(done) {
+          const percent = Math.round(done * 100)
+          if (percent > shown) setExporting('Rendering video… ' + (shown = percent) + '%')
+        },
+      })
+      download(file, name + '_' + kind + '.mp4')
+    } catch (e) {
+      if (!job.signal.aborted) throw e
+    } finally {
+      video.current = null
+    }
   }
   async function exportFile(format) {
-    setExporting('Exporting ' + format.toUpperCase() + '…')
+    const film = format === 'exploded' || format === 'xray'
+    setExporting(film ? 'Rendering video… 0%' : 'Exporting ' + format.toUpperCase() + '…')
     const name = filename(project.title, project.active)
     try {
       if (format === 'json')
@@ -397,6 +448,7 @@ function App() {
         )
       else if (format === 'png')
         download(await new Promise((done) => canvasRef.current.toBlob(done, 'image/png')), name + '.png')
+      else if (film) await exportVideo(format, name)
       else download(await compute(version.recipe, format), name + '.' + format)
     } catch (e) {
       setNotice({ text: e.message })
@@ -484,7 +536,7 @@ function App() {
           )}
           <span
             className={'saveState ' + (saved ? '' : 'failed')}
-            title={saved ? 'Stored in this browser' : 'Storage is unavailable. Export a backup.'}
+            title={saved ? 'Stored on this computer' : 'Storage is unavailable. Export a backup.'}
           >
             {saved ? <i /> : <TriangleAlert size={15} />}
             {saved ? 'Saved locally' : 'Session only'}
@@ -512,6 +564,18 @@ function App() {
               PNG<small>Current view</small>
             </Item>
             <hr />
+            <Item
+              disabled={!part || !!compare || !canExplode}
+              icon={<Ungroup size={17} />}
+              onClick={() => exportFile('exploded')}
+            >
+              Exploded video
+              <small>{canExplode ? 'MP4 · the pieces come apart' : 'This part is one piece'}</small>
+            </Item>
+            <Item disabled={!part || !!compare} icon={<Film size={17} />} onClick={() => exportFile('xray')}>
+              X-ray video<small>MP4 · see through the part</small>
+            </Item>
+            <hr />
             <Item icon={<FileJson size={17} />} onClick={() => exportFile('recipe')}>
               Recipe JSON<small>Operations for version {project.active}</small>
             </Item>
@@ -526,9 +590,7 @@ function App() {
           {...{
             project,
             version,
-            status,
             provider,
-            changeProvider,
             submit,
             busy,
             run,
@@ -545,6 +607,17 @@ function App() {
             compare,
             compareWith,
           }}
+          picker={{
+            provider,
+            status,
+            models,
+            prefs,
+            favorites,
+            choose,
+            toggleFavorite: (entry) => setFavorites((old) => toggleFavorite(old, entry)),
+            loadModels,
+            connect: () => setModal('settings'),
+          }}
           canCompare={!!part}
           fix={repair && repair.query === text.trim() ? () => submit(null, true) : null}
           clearError={() => fail(current, null)}
@@ -553,7 +626,10 @@ function App() {
         />
       )}
       <Viewport
-        {...{ part, expanded, canvasRef, empty, compare, stopCompare }}
+        {...{ part, expanded, canvasRef, empty, compare, stopCompare, canExplode, look }}
+        getPieces={() => getPieces(version)}
+        onError={(e) => setNotice({ text: e.message })}
+        cancel={exporting.startsWith('Rendering') ? () => video.current?.abort() : null}
         projectId={project.id}
         toggleExpand={() => setExpanded(!expanded)}
         busy={exporting || (loading || comparing ? 'Building preview…' : '')}
@@ -569,7 +645,7 @@ function App() {
       )}
       <input type="file" hidden ref={fileRef} accept=".json,application/json" onChange={importFile} />
       {modal === 'settings' && (
-        <Settings onClose={close} {...{ status, prefs, setPrefs, refresh }} select={changeProvider} />
+        <Settings onClose={close} {...{ status, models, prefs, setPref, refresh }} select={changeProvider} />
       )}
       {modal === 'paste' && <PasteDialog onClose={close} data={contextFor(project, text)} submit={submit} />}
       {modal === 'projects' && (

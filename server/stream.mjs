@@ -1,5 +1,5 @@
 // Turns an agent CLI's output lines into progress updates, an answer and a
-// failure reason. Codex and Claude Code print JSON events. Copilot prints text.
+// failure reason. Copilot prints text. The others print one JSON event per line.
 const titlePattern = /"title"\s*:\s*("(?:[^"\\]|\\.)*")/
 
 function outline(text) {
@@ -14,10 +14,15 @@ function outline(text) {
   return progress
 }
 
-export function createReader(id, onProgress = () => {}) {
+export const usageLimit = /(rate|usage|session|weekly)[ _]limit|rate_limited|quota/i
+
+// giveUp is called when the CLI keeps retrying something that will not recover.
+export function createReader(id, onProgress = () => {}, giveUp = () => {}) {
   const state = { answer: '', failure: '' }
   let text = '',
-    last = ''
+    last = '',
+    errors = 0,
+    step
   function report(progress) {
     const key = JSON.stringify(progress)
     if (key !== last) onProgress(progress)
@@ -49,6 +54,57 @@ export function createReader(id, onProgress = () => {}) {
       if (e.type === 'error') state.failure = String(e.message ?? '')
       if (e.type === 'turn.failed') state.failure = String(e.error?.message ?? state.failure)
     },
+    antigravity(e) {
+      if (e.event === 'init') report({ phase: 'thinking' })
+      const update = e.step_update
+      if (update?.step_type === 'agent_response' && update.text_delta) {
+        if (update.step_index !== step) text = ''
+        step = update.step_index
+        write(update.text_delta)
+      }
+      if (e.event === 'result') {
+        const { status, response, error } = e.result ?? {}
+        if (status === 'SUCCESS') state.answer = response
+        else state.failure = String(error || status)
+      }
+    },
+    grok(e) {
+      if (e.type === 'thought') report({ phase: 'thinking' })
+      if (e.type === 'text') {
+        write(e.data)
+        state.answer = text
+      }
+      if (e.type === 'error') state.failure = String(e.message)
+    },
+    opencode(e) {
+      if (e.type === 'step_start') {
+        text = ''
+        report({ phase: 'thinking' })
+      }
+      if (e.type === 'text') {
+        write(e.part?.text ?? '')
+        state.answer = text
+        // An earlier error was retried and passed.
+        state.failure = ''
+        errors = 0
+      }
+      // The log line for the same failure is more specific, so keep that one.
+      if (e.type === 'error') state.failure ||= String(e.error?.data?.message ?? e.error?.name)
+    },
+    muse({ payload_type: type = '', payload = {} }) {
+      if (type === 'run.lifecycle.started') report({ phase: 'thinking' })
+      if (type === 'run.output.delta') write(payload.text)
+      if (type === 'run.terminal.completed') state.answer = payload.text
+      else if (type.startsWith('run.terminal.'))
+        state.failure = String(payload.reason || payload.text || payload.terminal)
+      if (type === 'task.lifecycle.status')
+        for (const { error_kind: kind, attempt } of payload.event?.details?.facets ?? [])
+          // A brief limit clears after a retry or two.
+          if (kind === 'rate_limited' && attempt >= 3) {
+            state.failure = kind
+            giveUp()
+          }
+    },
   }
   return {
     state,
@@ -65,6 +121,17 @@ export function createReader(id, onProgress = () => {}) {
         return
       }
       if (event) events[id](event)
+    },
+    errorLine(line) {
+      if (id !== 'opencode') return
+      const quoted = line.match(/ error(?:\.error)?=("(?:[^"\\]|\\.)*")/)?.[1]
+      if (!quoted) return
+      try {
+        state.failure = JSON.parse(quoted).replace(/^\w*Error: /, '')
+      } catch {
+        return
+      }
+      if (usageLimit.test(state.failure) || ++errors >= 5) giveUp()
     },
   }
 }
