@@ -1,0 +1,30 @@
+{
+  "name": "ghostcad",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "node server/index.mjs --dev",
+    "build": "node server/build.mjs",
+    "start": "node server/index.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:browser": "npm run build && node test/browser.mjs",
+    "test:bundle": "npm run build && node test/packaged.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "0.577.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "replicad": "0.23.1",
+    "replicad-opencascadejs": "0.23.0",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright": "1.65.1"
+  }
+}

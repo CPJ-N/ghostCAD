@@ -1,0 +1,252 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { writeFile, stat } from 'node:fs/promises'
+import { Readable } from 'node:stream'
+import { EventEmitter } from 'node:events'
+import { generate, providerState, invoke } from '../server/providers.mjs'
+import { createHandler } from '../server/http.mjs'
+import { parseReply, makePrompt } from '../cad/conversation.mjs'
+import { seed, newProject, appendTurn, contextFor, templateReply, unpackProject } from '../src/model.mjs'
+
+const result = {
+  title: 'Block',
+  summary: 'Created a single block.',
+  recipe: [{ type: 'box', size: [32, 20, 4] }],
+}
+const request = { prompt: 'Make a block' }
+const codexReady = { code: 0, stderr: 'Logged in using ChatGPT', stdout: '' }
+const claudeReady = { code: 0, stdout: JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' }) }
+
+test('the provider adapters check login, send the design via stdin and remove temporary files', async () => {
+  for (const id of ['codex', 'claude', 'copilot']) {
+    let temp
+    const run = async (cmd, args, { input, cwd }) => {
+      assert.equal(cmd, id)
+      if (!input) return id === 'codex' ? codexReady : claudeReady
+      temp = cwd
+      assert(input.includes(request.prompt))
+      assert(!args.includes(request.prompt))
+      if (id === 'codex') {
+        assert(args.includes('read-only'))
+        assert(args.includes('--ephemeral'))
+        await writeFile(args[args.indexOf('-o') + 1], JSON.stringify(result))
+        return { code: 0, stdout: 'diagnostics' }
+      }
+      if (id === 'copilot') {
+        assert(args.includes('--silent'))
+        assert(args.includes('--disable-builtin-mcps'))
+        return { code: 0, stdout: JSON.stringify(result) }
+      }
+      assert(args.includes('--no-session-persistence'))
+      assert.equal(args[args.indexOf('--tools') + 1], '')
+      return { code: 0, stdout: '```json\n' + JSON.stringify(result) + '\n```' }
+    }
+    assert.deepEqual(await generate({ ...request, provider: id }, null, run), result)
+    await assert.rejects(stat(temp), { code: 'ENOENT' })
+  }
+})
+
+test('no API key fallback when a subscription is unavailable', async () => {
+  assert.equal(
+    await providerState('codex', async () => ({ code: 0, stderr: 'Logged in with API key' })),
+    'api',
+  )
+  assert.equal(
+    await providerState('claude', async () => ({
+      code: 0,
+      stdout: '{"loggedIn":true,"authMethod":"apiKey"}',
+    })),
+    'api',
+  )
+  assert.equal(
+    await providerState('claude', async () => ({ code: 1, stdout: '{"loggedIn":false}' })),
+    'signin',
+  )
+  assert.equal(
+    await providerState('codex', async () => {
+      throw Object.assign(new Error(), { code: 'ENOENT' })
+    }),
+    'missing',
+  )
+  await assert.rejects(
+    generate({ ...request, provider: 'claude' }, null, async () => ({ code: 1, stdout: '{}' })),
+    /subscription/,
+  )
+  await assert.rejects(generate({ ...request, provider: 'other' }, null), /Choose/)
+  await assert.rejects(
+    generate({ ...request, provider: 'codex' }, null, async (cmd, args, o) =>
+      o.input ? { code: 1, stderr: 'usage limit' } : codexReady,
+    ),
+    /usage limit/,
+  )
+})
+
+test('real child process pipe, timeout and cancellation', async () => {
+  const result = await invoke(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)'], {
+    input: 'test',
+  })
+  assert.equal(result.stdout, 'test')
+  const sleep = ['-e', 'setTimeout(()=>{},20000)']
+  await assert.rejects(invoke(process.execPath, sleep, { timeout: 100 }), /timed out/)
+  await assert.rejects(invoke(process.execPath, sleep, { signal: AbortSignal.timeout(100) }), /stopped/)
+})
+
+test('local bridge rejects foreign origins, unexpected hosts and oversized requests', async () => {
+  let calls = 0
+  const handler = createHandler(3210, {
+    listProviders: async () => ({ codex: 'ready' }),
+    generate: async () => {
+      calls++
+      return result
+    },
+  })
+  async function post(
+    overrides = {},
+    body = JSON.stringify(request),
+    method = 'POST',
+    url = '/api/generate',
+  ) {
+    const req = Object.assign(Readable.from([body]), {
+      url,
+      method,
+      headers: {
+        host: 'localhost:3210',
+        origin: 'http://localhost:3210',
+        'x-ghostcad': '1',
+        'content-type': 'application/json',
+        ...overrides,
+      },
+    })
+    const res = Object.assign(new EventEmitter(), {
+      setHeader() {},
+      writeHead(code) {
+        this.status = code
+      },
+      end(data) {
+        this.data = JSON.parse(data)
+      },
+    })
+    await handler(req, res)
+    return res
+  }
+  for (const headers of [
+    { origin: 'https://external.invalid' },
+    { host: 'external.invalid:3210' },
+    { origin: undefined },
+    { 'x-ghostcad': undefined },
+    { 'content-type': 'text/plain' },
+  ])
+    assert.equal((await post(headers)).status, 403)
+  assert.equal((await post({}, 'x'.repeat(129000))).status, 413)
+  assert.equal((await post({}, '{')).status, 400)
+  assert.equal((await post({}, '', 'GET', '/../package.json')).status, 404)
+  assert.equal(calls, 0)
+  assert.deepEqual((await post()).data, result)
+  assert.equal(calls, 1)
+  assert.deepEqual((await post({}, '', 'GET', '/api/providers')).data, { codex: 'ready' })
+})
+
+test('conversation handoff uses the selected branch, including questions but no future versions', () => {
+  const start = seed()
+  const restored = { ...start, active: 1 }
+  const q = appendTurn(restored, 'change this', 'claude', { question: 'How thick?' })
+  const context = contextFor(q, '4 mm')
+  assert.deepEqual(context.recipe, start.turns[0].recipe)
+  assert.deepEqual(
+    context.history.map((t) => t.request),
+    [start.turns[0].request, 'change this'],
+  )
+  const next = appendTurn(q, '4 mm', 'codex', result)
+  assert.equal(next.active, 3)
+  assert.equal(next.turns.at(-1).parent, 1)
+  const data = contextFor(next, 'Make it larger')
+  assert.equal(data.history.length, 3)
+  assert(!makePrompt(data).includes(start.turns[1].request))
+  const copy = unpackProject(JSON.parse(JSON.stringify(next)))
+  assert.notEqual(copy.id, next.id)
+  assert.deepEqual(contextFor(copy, 'Make it larger'), data)
+})
+
+test('free-text replies, malformed input and unknown actions stay outside CAD', () => {
+  assert.deepEqual(parseReply('{"question":"What size?"}'), { question: 'What size?' })
+  assert.throws(() => parseReply('a design'))
+  assert.throws(() => parseReply('{"title":"A","summary":"B","recipe":[{"type":"exec"}]}'))
+  assert.throws(() => makePrompt({ prompt: 'a'.repeat(4001) }))
+  assert.throws(() => unpackProject({ title: 'Bad', turns: [{}] }))
+  assert.equal(appendTurn(newProject(), 'prompt', 'claude', result).title, 'Block')
+})
+
+test('offline templates build dimensioned recipes and apply scaling without mutating earlier versions', () => {
+  const plate = templateReply('plate 120 x 90 x 10 with 8 mm holes')
+  assert.deepEqual(plate.recipe[0].size, [120, 90, 10])
+  assert.equal(plate.recipe[1].radius, 4)
+  const next = templateReply('scale to 125%', plate)
+  assert.deepEqual(next.recipe[0].size, [150, 112.5, 12.5])
+  assert.equal(plate.recipe[1].radius, 4)
+  assert.equal(next.recipe[1].radius, 5)
+  const flange = templateReply('flange with 8 bolts and a 40 mm bore')
+  assert.equal(flange.recipe.length, 19)
+  assert.equal(flange.recipe[2].radius, 20)
+  assert.throws(() => templateReply('whatever'))
+})
+
+test('optional model and effort flags are validated and forwarded only when set', async () => {
+  const seen = []
+  const run = async (cmd, args, { input }) => {
+    if (!input) return cmd === 'codex' ? codexReady : claudeReady
+    seen.push({ cmd, args })
+    if (cmd === 'codex') {
+      await writeFile(args[args.indexOf('-o') + 1], JSON.stringify(result))
+      return { code: 0, stdout: '' }
+    }
+    return { code: 0, stdout: JSON.stringify(result) }
+  }
+  await generate({ ...request, provider: 'codex', model: 'o4-mini', effort: 'high' }, null, run)
+  await generate({ ...request, provider: 'claude', model: 'sonnet', effort: 'max' }, null, run)
+  assert.equal(seen[0].args[seen[0].args.indexOf('-m') + 1], 'o4-mini')
+  assert(seen[0].args.includes('model_reasoning_effort="high"'))
+  assert.equal(seen[1].args[seen[1].args.indexOf('--model') + 1], 'sonnet')
+  assert.equal(seen[1].args[seen[1].args.indexOf('--effort') + 1], 'max')
+  await assert.rejects(
+    generate({ ...request, provider: 'codex', model: 'bad;rm -rf /' }, null, run),
+    /Invalid model/,
+  )
+  await assert.rejects(
+    generate({ ...request, provider: 'claude', effort: 'extreme' }, null, run),
+    /Invalid reasoning effort/,
+  )
+  await assert.rejects(
+    generate({ ...request, provider: 'codex', effort: 'max' }, null, run),
+    /Invalid reasoning effort/,
+  )
+})
+
+test('imported projects sanitize invalid parent references and preserve model metadata', () => {
+  const base = seed()
+  const next = appendTurn(base, 'widen bore', 'claude', result, { model: 'sonnet', effort: 'high' })
+  const raw = JSON.parse(JSON.stringify(next))
+  raw.turns[0].parent = 99
+  raw.turns[1].parent = 2
+  const imported = unpackProject(raw)
+  assert.equal(imported.turns[0].parent, null)
+  assert.equal(imported.turns[1].parent, null)
+  assert.equal(imported.turns.at(-1).model, 'sonnet')
+  assert.equal(imported.turns.at(-1).effort, 'high')
+})
+
+test('scaled motor mount preserves recess offset when changing the bore', () => {
+  const mount = templateReply('motor mount')
+  const scaled = templateReply('scale to 150%', mount)
+  const updated = templateReply('change the bore to 45 mm', scaled)
+  assert.equal(updated.recipe[3].radius, 22.5)
+  assert.equal(updated.recipe[4].radius, 22.5 + 3.75)
+})
+
+test('an explicit repair includes the failed recipe without altering the last good revision', () => {
+  const data = contextFor(seed(), 'change the bore')
+  const request = makePrompt({ ...data, repair: { recipe: result.recipe, error: 'Disconnected solids' } })
+  assert.match(request, /failedAttempt/)
+  assert.match(request, /Disconnected solids/)
+  assert.equal(data.recipe[3].radius, 20)
+  assert(!makePrompt(data).includes('failedAttempt'))
+})

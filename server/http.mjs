@@ -1,0 +1,80 @@
+import { readFile } from 'node:fs/promises'
+import { generate, listProviders } from './providers.mjs'
+
+const routes = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/index.html': ['index.html', 'text/html; charset=utf-8'],
+  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/app.css': ['app.css', 'text/css; charset=utf-8'],
+  '/kernel.js': ['kernel.js', 'text/javascript; charset=utf-8'],
+  '/samples.js': ['samples.js', 'text/javascript; charset=utf-8'],
+  '/ghost.svg': ['ghost.svg', 'image/svg+xml'],
+}
+
+export function createHandler(port, providers = { generate, listProviders }) {
+  const hosts = new Set(['localhost:' + port, '127.0.0.1:' + port])
+  return async function handler(req, res) {
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; worker-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+    )
+    function send(status, body) {
+      if (res.destroyed) return
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify(body))
+    }
+    const { host, origin } = req.headers
+    if (!hosts.has(host) || (origin && origin !== 'http://' + host))
+      return send(403, { error: 'Local access only.' })
+    const path = req.url.split('?')[0]
+    if (req.method === 'GET' && Object.hasOwn(routes, path)) {
+      const [file, type] = routes[path]
+      // Embind creates named bindings at runtime. Isolate that capability
+      // in the kernel worker, which has no access to the DOM or network.
+      if (path === '/kernel.js') {
+        res.setHeader(
+          'Content-Security-Policy',
+          "default-src 'none'; script-src 'unsafe-eval'; connect-src 'none'",
+        )
+        res.setHeader('Cache-Control', 'private, max-age=60')
+      }
+      try {
+        const data = await readFile(new URL('../dist/' + file, import.meta.url))
+        res.writeHead(200, { 'Content-Type': type })
+        res.end(data)
+      } catch {
+        send(404, { error: 'Run npm run build first.' })
+      }
+      return
+    }
+    if (req.headers['x-ghostcad'] !== '1') return send(403, { error: 'Open GhostCAD locally.' })
+    if (req.method === 'GET' && path === '/api/providers') return send(200, await providers.listProviders())
+    if (req.method !== 'POST' || path !== '/api/generate') return send(404, { error: 'Not found.' })
+    if (origin !== 'http://' + host || req.headers['content-type'] !== 'application/json')
+      return send(403, { error: 'Expected a local JSON request.' })
+    const controller = new AbortController()
+    res.on('close', () => controller.abort())
+    try {
+      let body = ''
+      req.setEncoding('utf8')
+      for await (const chunk of req) {
+        body += chunk
+        if (body.length > 128000) return send(413, { error: 'Request is too large.' })
+      }
+      const reply = await providers.generate(JSON.parse(body), controller.signal)
+      send(200, reply)
+    } catch (e) {
+      send(400, {
+        error:
+          e instanceof SyntaxError
+            ? 'Invalid request.'
+            : e.code
+              ? 'Agent bridge failed. Check the CLI installation.'
+              : e.message,
+      })
+    }
+  }
+}
