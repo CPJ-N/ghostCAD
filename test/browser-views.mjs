@@ -57,7 +57,8 @@ async function exportVideo(name) {
   return { name: file.suggestedFilename(), bytes }
 }
 
-// Plays the file in a plain page and samples how blue a few moments are.
+// Plays the file in a plain page and measures the blue areas at a few moments:
+// all of them together, and the second largest, which is a piece on its own.
 async function watch(bytes) {
   const tab = await page.context().browser().newPage()
   try {
@@ -82,14 +83,22 @@ async function watch(bytes) {
           })
           ctx.drawImage(video, 0, 0, 192, 108)
           const { data } = ctx.getImageData(0, 0, 192, 108)
-          let covered = 0,
-            top = 108
-          for (let i = 0; i < data.length; i += 4)
-            if (data[i + 2] - data[i] > 30) {
-              covered++
-              top = Math.min(top, Math.floor(i / 4 / 192))
-            }
-          moments.push({ covered, top })
+          const blue = Array.from({ length: 192 * 108 }, (_, i) => data[i * 4 + 2] - data[i * 4] > 30)
+          const areas = []
+          for (let i = 0; i < blue.length; i++) {
+            if (!blue[i]) continue
+            blue[i] = false
+            const found = [i]
+            for (const p of found)
+              for (const q of [p % 192 ? p - 1 : -1, p % 192 < 191 ? p + 1 : -1, p - 192, p + 192])
+                if (blue[q]) {
+                  blue[q] = false
+                  found.push(q)
+                }
+            areas.push(found.length)
+          }
+          areas.sort((a, b) => b - a)
+          moments.push({ covered: areas.reduce((sum, area) => sum + area, 0), apart: areas[1] ?? 0 })
         }
         return { width: video.videoWidth, height: video.videoHeight, duration: video.duration, moments }
       },
@@ -132,8 +141,9 @@ try {
   const xray = await exportVideo('X-ray video')
   assert.equal(xray.name, 'motor_mount_v2_xray.mp4')
   for (const [file, check] of [
-    [exploded, ([start, middle]) => middle.top < start.top || middle.covered < start.covered * 0.8],
-    [xray, ([start, middle]) => Math.abs(middle.covered - start.covered) > 50],
+    // A piece of about 210 pixels stands on its own in the middle, and none in the X-ray video.
+    [exploded, ([start, middle]) => start.apart < 100 && middle.apart > 100],
+    [xray, ([start, middle]) => middle.apart < 100 && Math.abs(middle.covered - start.covered) > 50],
   ]) {
     const seen = await watch(file.bytes)
     assert.deepEqual([seen.width, seen.height], [1920, 1080])
