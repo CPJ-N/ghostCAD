@@ -70,7 +70,12 @@ test('stopping a request in the window stops its agent', async () => {
   }
 })
 
-test('agent CLIs get the PATH and settings of the login shell', async () => {
+test('Windows gives the app the same settings as a terminal', async () => {
+  assert.deepEqual(await shellEnv({ env: {}, shell: 'missing', platform: 'win32' }), {})
+})
+
+const posix = { skip: process.platform === 'win32' && 'needs a Unix shell' }
+test('agent CLIs get the PATH and settings of the login shell', posix, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ghostcad-shell-'))
   async function shell(name, body) {
     const file = join(dir, name)
@@ -105,7 +110,6 @@ test('agent CLIs get the PATH and settings of the login shell', async () => {
       assert.deepEqual(path.slice(0, 2), ['/usr/bin', '/bin'])
       assert(path.includes('/opt/homebrew/bin'))
     }
-    assert.deepEqual(await shellEnv({ env, shell: noisy, platform: 'win32' }), {})
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

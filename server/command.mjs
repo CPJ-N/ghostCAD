@@ -22,11 +22,16 @@ export async function findCommand(name, { platform = process.platform, env = pro
     const program = join(folder, name + '.exe')
     if (await exists(program)) return { file: program, args: [] }
     const script = await readFile(join(folder, name + '.cmd'), 'utf8').catch(() => '')
-    // The last path in the script, relative to its folder: "%dp0%\...\cli.js" %*
-    const target = [...script.matchAll(/"%(?:~dp0|dp0%)\\?([^"%]+\.(?:[cm]?js|exe))"\s+%\*/gi)].at(-1)?.[1]
-    if (!target) continue
+    // The last command in the script, with a path relative to its folder:
+    //   "%_prog%"  "%dp0%\...\cli.js" %*
+    const commands = script.matchAll(/(?:("?[^\s"]+"?)[ \t]+)?"%(?:~dp0|dp0%)\\?([^"%]+)"[ \t]+%\*/gi)
+    const [, runner = '', target = ''] = [...commands].at(-1) ?? []
     const file = join(folder, ...target.split(/[\\/]/))
-    if (/\.exe$/i.test(file)) return { file, args: [] }
+    if (/\.exe$/i.test(target)) return { file, args: [] }
+    const usesNode =
+      /\.[cm]?js$/i.test(target) ||
+      (target && (/node(\.exe)?"?$/i.test(runner) || (/_prog/i.test(runner) && /_prog=node"/i.test(script))))
+    if (!usesNode) continue
     for (const place of [folder, ...folders]) {
       const node = join(place, 'node.exe')
       if (await exists(node)) return { file: node, args: [file] }

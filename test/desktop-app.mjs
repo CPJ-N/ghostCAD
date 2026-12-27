@@ -69,7 +69,8 @@ async function launch() {
     ...(executablePath ? { executablePath } : {}),
     args: [...(executablePath ? [] : [root]), '--user-data-dir=' + join(dir, 'data')],
     env,
-    timeout: 20000,
+    // The first start on a new computer can take a while.
+    timeout: Number(process.env.TEST_TIMEOUT) || 20000,
   })
   const page = await app.firstWindow()
   page.setDefaultTimeout(Number(process.env.TEST_TIMEOUT) || 20000)
@@ -137,7 +138,8 @@ try {
   }, film)
   await click('Export')
   await page.locator('.exports .item').filter({ hasText: 'Exploded video' }).click()
-  for (let i = 0; i < 400 && !(await app.evaluate(() => global.film)); i++) await page.waitForTimeout(100)
+  // Four slow cores need a minute or two for it.
+  for (let i = 0; i < 1200 && !(await app.evaluate(() => global.film)); i++) await page.waitForTimeout(200)
   assert.equal(await app.evaluate(() => global.film), 'completed')
   assert.equal((await readFile(film)).subarray(4, 8).toString(), 'ftyp')
   await click('Open projects')

@@ -32,11 +32,13 @@ async function changed(from) {
 
 async function exportVideo(name) {
   await click('Export')
-  const downloaded = page.waitForEvent('download', { timeout: 60000 })
+  // Four slow cores need a minute or two for it.
+  const timeout = 240000
+  const downloaded = page.waitForEvent('download', { timeout })
   const started = Date.now()
   await page.locator('.exports .item').filter({ hasText: name }).click()
   await page.getByText(/Rendering video… \d+%/).waitFor()
-  const problem = page.locator('.toast').waitFor({ timeout: 60000 })
+  const problem = page.locator('.toast').waitFor({ timeout })
   const file = await Promise.race([
     downloaded,
     problem.then(async () => assert.fail(await page.locator('.toast').innerText())),

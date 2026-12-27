@@ -51,7 +51,12 @@ test('Windows starts what an installed script points to, without a command shell
     await writeFile(join(folders.npm, 'codex.cmd'), npm('node_modules\\@openai\\codex\\bin\\codex.js', true))
     await writeFile(join(folders.npm, 'claude.cmd'), npm('node_modules\\claude-code\\bin\\claude.exe', false))
     await writeFile(join(folders.npm, 'copilot.cmd'), pnpm)
+    await writeFile(join(folders.npm, 'grok.cmd'), npm('node_modules\\grok\\bin\\grok', true))
     await writeFile(join(folders.npm, 'odd.cmd'), '@echo hello')
+    await writeFile(
+      join(folders.npm, 'shell.cmd'),
+      npm('tool\\run', true).replace('_prog=node"', '_prog=sh"'),
+    )
     const env = { Path: ['', join(dir, 'missing'), ...Object.values(folders)].join(';') }
     const find = (name) => findCommand(name, { platform: 'win32', env })
     const node = join(folders.node, 'node.exe')
@@ -65,7 +70,12 @@ test('Windows starts what an installed script points to, without a command shell
       args: [],
     })
     assert.deepEqual(await find('copilot'), { file: node, args: [join(dir, 'store', 'cli.js')] })
-    for (const name of ['grok', 'odd']) await assert.rejects(find(name), { code: 'ENOENT' })
+    // Without a file extension, only the script says that Node.js runs it.
+    assert.deepEqual(await find('grok'), {
+      file: node,
+      args: [join(folders.npm, 'node_modules', 'grok', 'bin', 'grok')],
+    })
+    for (const name of ['absent', 'odd', 'shell']) await assert.rejects(find(name), { code: 'ENOENT' })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

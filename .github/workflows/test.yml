@@ -1,5 +1,5 @@
-# Runs on every system that GhostCAD supports. Agent CLIs are stand-ins, so this
-# never uses an account.
+# Runs on every system that GhostCAD supports. No agent is signed in, and the tests
+# that send requests use a stand-in, so this never uses an account.
 name: Test
 on:
   push:
@@ -41,7 +41,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run test:bundle
+        if: ${{ !cancelled() }}
       - run: npx playwright install --with-deps chromium
+        if: ${{ !cancelled() }}
       - run: npm run test:browser
         if: ${{ !cancelled() }}
       # Ubuntu only lets an installed app use the sandbox of Chromium.
@@ -58,6 +60,11 @@ jobs:
             macOS) node test/desktop-app.mjs release/mac*/GhostCAD.app/Contents/MacOS/GhostCAD ;;
             Windows) node test/desktop-app.mjs release/win-unpacked/GhostCAD.exe ;;
           esac
+        if: ${{ !cancelled() }}
+      # The real CLIs, as people install them.
+      - run: |
+          npm install -g @openai/codex @anthropic-ai/claude-code @xai-official/grok opencode-ai @github/copilot
+          node test/real-clis.mjs codex claude grok opencode copilot
         if: ${{ !cancelled() }}
       - run: ls -lh release
         if: ${{ !cancelled() }}

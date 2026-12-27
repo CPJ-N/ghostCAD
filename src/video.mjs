@@ -28,7 +28,9 @@ export async function makeVideo(scene, { signal, onProgress }) {
   output.addVideoTrack(source, { frameRate: fps })
   await output.start()
 
-  const count = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 2))
+  // Leave room for the encoder and the app, but a small computer needs every worker.
+  const cores = navigator.hardwareConcurrency || 4
+  const count = Math.max(1, Math.min(6, cores - (cores > 4 ? 2 : 1)))
   const workers = Array.from({ length: count }, () => new Worker(url))
   const drawn = new Map()
   let wake = () => {},
