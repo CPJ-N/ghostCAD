@@ -32,8 +32,8 @@ async function changed(from) {
 
 async function exportVideo(name) {
   await click('Export')
-  // Four slow cores need a minute or two for it.
-  const timeout = 240000
+  // A computer with few cores needs up to four minutes for it.
+  const timeout = 420000
   const downloaded = page.waitForEvent('download', { timeout })
   const started = Date.now()
   await page.locator('.exports .item').filter({ hasText: name }).click()

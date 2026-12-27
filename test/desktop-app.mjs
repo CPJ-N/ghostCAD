@@ -2,13 +2,14 @@
 // packaged executable to test that instead of the source.
 import assert from 'node:assert/strict'
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { _electron } from 'playwright'
 
 const executablePath = process.argv[2]
-const root = fileURLToPath(new URL('..', import.meta.url))
+// Without a slash at the end, which would escape a quote on Windows.
+const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const dir = await mkdtemp(join(tmpdir(), 'ghostcad-desktop-'))
 const bin = join(dir, 'bin')
 await mkdir(bin)
@@ -138,8 +139,8 @@ try {
   }, film)
   await click('Export')
   await page.locator('.exports .item').filter({ hasText: 'Exploded video' }).click()
-  // Four slow cores need a minute or two for it.
-  for (let i = 0; i < 1200 && !(await app.evaluate(() => global.film)); i++) await page.waitForTimeout(200)
+  // A computer with few cores needs up to four minutes for it.
+  for (let i = 0; i < 2100 && !(await app.evaluate(() => global.film)); i++) await page.waitForTimeout(200)
   assert.equal(await app.evaluate(() => global.film), 'completed')
   assert.equal((await readFile(film)).subarray(4, 8).toString(), 'ftyp')
   await click('Open projects')

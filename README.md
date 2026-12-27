@@ -10,16 +10,16 @@ GhostCAD is an independent project. It is not affiliated with, endorsed by or sp
 
 ## Run the desktop app
 
-Use Node.js 22.13 or newer and npm. GhostCAD targets macOS and Linux. On Windows, use WSL with Node and the agent CLIs installed in the same environment.
+Use Node.js 22.13 or newer and npm. GhostCAD runs on macOS, Windows and Linux. Every change is tested on all three. Install the agent CLIs on the same system: on Windows, GhostCAD does not see one that is installed inside WSL.
 
 ```sh
 npm ci
 npm run desktop
 ```
 
-`npm run package` builds an installable app in `release/`: a DMG on macOS or an AppImage on Linux. The macOS app is not signed with an Apple Developer ID, so a copy downloaded from the internet is blocked by Gatekeeper until you allow it in System Settings. A copy you build yourself opens normally.
+`npm run package` builds an installable app in `release/`: a DMG on macOS, an installer on Windows or an AppImage on Linux. The macOS app is not signed with an Apple Developer ID, so a copy downloaded from the internet is blocked by Gatekeeper until you allow it in System Settings. A copy you build yourself opens normally. The Windows installer is not signed either, so SmartScreen can warn about a downloaded copy.
 
-The app reads your login shell’s settings, so it finds the same agent CLIs as your terminal and uses the same proxy. It opens no network port. Quitting asks first if an agent is still working.
+On macOS and Linux, the app reads your login shell’s settings, so it finds the same agent CLIs as your terminal and uses the same proxy. It opens no network port. Quitting asks first if an agent is still working.
 
 ### Run in a browser instead
 
@@ -49,7 +49,7 @@ Use current CLI releases. The CLI must be on the server’s PATH. Each provider 
 
 **Plans and API logins.** GhostCAD prefers the plan you signed in with. An API key in your environment is not passed to an agent that has a plan, because the key would be used instead and billed separately. If Claude Code has no plan login, GhostCAD uses its own variables, such as `ANTHROPIC_API_KEY` or the Bedrock and Vertex settings. Codex works with a saved API login (`codex login --with-api-key`). An API login is marked **Pay per use** wherever you pick the agent, and GhostCAD never selects one on its own if another agent is ready.
 
-Click the model name in the composer to choose an agent, a **model** and a **thinking level** in one place. The lists come from the installed CLIs, and each agent remembers its own choice. Star the models you use most to keep them together, or search a long list. In the desktop app, ⌘1 to ⌘9 (Ctrl on Linux) pick from the list. Use **+** to connect another agent. Type any other model name in **Agent settings**. Claude Code lists aliases that follow its latest models.
+Click the model name in the composer to choose an agent, a **model** and a **thinking level** in one place. The lists come from the installed CLIs, and each agent remembers its own choice. Star the models you use most to keep them together, or search a long list. In the desktop app, ⌘1 to ⌘9 (Ctrl on Windows and Linux) pick from the list. Use **+** to connect another agent. Type any other model name in **Agent settings**. Claude Code lists aliases that follow its latest models.
 
 GhostCAD gives the agents no usable tools: no shell, files or web. Codex and Claude Code run without your personal configuration, so custom instructions, hooks, plugins and default effort from your coding setup do not apply to parts or use up your plan. Antigravity, Grok Build and OpenCode still read their own global instruction file, such as `~/.gemini/GEMINI.md`. Antigravity and Grok Build also keep each request in their session history.
 
@@ -83,7 +83,7 @@ Keep the page open while agents work. Reloading stops active requests. When loca
 1. Ask for “A 100 × 60 × 8 mm mounting plate with R6 corners and four 6 mm through holes 10 mm from each edge.”
 2. Switch agents. Ask for “Counterbore each hole to 10 mm diameter, 3 mm deep, from the top.”
 3. In **Versions**, compare the two solids by dragging the divider. Select either version to branch from it. The later history remains available.
-4. Open **Export**. STEP contains the solid, STL contains binary triangles in millimeter coordinates, and PNG captures the viewport. **Exploded video** and **X-ray video** are eight-second looping MP4 files in full HD, in your chosen color. A GhostCAD project JSON file contains all versions and their messages. Import it from **Projects**.
+4. Open **Export**. STEP contains the solid, STL contains binary triangles in millimeter coordinates, and PNG captures the viewport. **Exploded video** and **X-ray video** are eight-second looping MP4 files in full HD, in your chosen color. Making one takes about 15 seconds on a fast computer and up to four minutes on one with few cores. A GhostCAD project JSON file contains all versions and their messages. Import it from **Projects**.
 
 If a solid fails validation, the previous revision stays active. For a failed CLI-generated build, **Ask … to fix** sends the failed recipe and diagnostic with your request. This uses another agent turn. For a pasted design, **Prepare a repair prompt** lets you review and copy the same information. The stop button cancels the request in the open project. A request also ends after ten minutes. Stopping cannot undo provider usage already incurred.
 

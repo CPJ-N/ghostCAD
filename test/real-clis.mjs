@@ -3,12 +3,22 @@
 //   node test/real-clis.mjs codex claude
 // It sends no request, so it needs no account.
 import assert from 'node:assert/strict'
-import { providerState } from '../server/providers.mjs'
+import { adapters } from '../server/agents.mjs'
+import { invoke, providerState } from '../server/providers.mjs'
 
-const states = await Promise.all(process.argv.slice(2).map(async (id) => [id, await providerState(id)]))
-for (const [id, state] of states) console.log(id + ': ' + state)
-assert(states.length)
-assert.deepEqual(
-  states.filter(([, state]) => state === 'missing' || state === 'unknown'),
-  [],
-)
+const problems = []
+async function check(id) {
+  const state = await providerState(id)
+  console.log(id + ': ' + state)
+  if (state === 'missing') problems.push(id + ' was not found')
+  if (state !== 'unknown') return
+  // A release of a CLI can be broken on one system. That is not for GhostCAD to
+  // solve, so only fail if the CLI does start.
+  const { code, stdout, stderr } = await invoke(adapters[id].command, ['--version'], { timeout: 30000 })
+  if (code === 0) problems.push(id + ' starts, but its sign-in could not be read')
+  else console.log(id + ' does not start on this system:\n' + (stderr || stdout))
+}
+const ids = process.argv.slice(2)
+assert(ids.length, 'Name the agents to check.')
+await Promise.all(ids.map(check))
+assert.deepEqual(problems, [])
