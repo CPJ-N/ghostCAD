@@ -51,6 +51,10 @@ GhostCAD gives the agents no usable tools: no shell, files or web. Codex and Cla
 
 [Antigravity’s terms](https://antigravity.google/terms) permit a third-party interface that runs the unmodified CLI in headless mode, which is what GhostCAD does. An October 2026 [reply on Google’s developer forum](https://discuss.ai.google.dev/t/can-a-third-party-desktop-app-run-the-official-antigravity-cli-with-the-user-s-own-google-ai-pro-ultra-subscription/190447) said consumer plans do not allow it. Read the current terms before you connect a personal account.
 
+### When a plan runs out
+
+You can change the agent or model before any message. The next one gets the conversation so far and the current part. If an agent reaches its usage limit, GhostCAD shows when it resets and offers to continue the same request with another connected agent. If none is left, copy the request into any other AI chat. GhostCAD never switches on its own, because that would use another plan without asking.
+
 ### Run several agents at once
 
 Each project has its own agent. Send a request, start or open another project, and send one there. Up to four can work at the same time, with the same agent or different ones. **Projects** shows what each is doing, and a message appears when a part is ready elsewhere. Drafts stay with their project. Keep the page open while agents work, because reloading it stops them.

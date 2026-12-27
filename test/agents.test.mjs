@@ -176,7 +176,7 @@ test('a failed run reports the reason the CLI gave', async () => {
       { ...request, provider: 'claude' },
       { run: failing(claudeReady, [usage, ended("You've hit your session limit")]) },
     ),
-    /usage limit. Try another/,
+    /reached its usage limit/,
   )
   const quiet = async (cmd, args, { input, onLine }) => {
     if (!input) return claudeReady

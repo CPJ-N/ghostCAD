@@ -97,6 +97,7 @@ export function createHandler(port, providers = { generate, listModels, listProv
             : e.code
               ? 'Agent bridge failed. Check the CLI installation.'
               : e.message,
+        limit: e.limit,
       })
     }
   }

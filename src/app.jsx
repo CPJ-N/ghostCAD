@@ -31,9 +31,11 @@ import {
   filename,
   finishRun,
   firstAgent,
+  limitText,
   loadPrefs,
   loadWorkspace,
   maxRuns,
+  nextAgent,
   prefsKey,
   storeKey,
   newProject,
@@ -81,13 +83,14 @@ function App() {
   const [drafts, setDrafts] = useState({})
   const [failures, setFailures] = useState({})
   const [runs, setRuns] = useState({})
+  const [limits, setLimits] = useState({})
   const [notice, setNotice] = useState(null)
   const [modal, setModal] = useState('')
   const [exporting, setExporting] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [status, setStatus] = useState(() => everyAgent(localFile ? 'offline' : 'checking'))
   const [models, setModels] = useState({})
-  const [provider, setProvider] = useState(localFile ? 'local' : 'codex')
+  const [selected, setProvider] = useState(localFile ? 'local' : 'codex')
   const [prefs, setPrefs] = useState(loadPrefs)
   const [favorites, setFavorites] = useState(loadFavorites)
   const [saved, setSaved] = useState(true)
@@ -109,7 +112,8 @@ function App() {
     canvasRef = useRef(null),
     fileRef = useRef(null)
   const text = drafts[current] || ''
-  const { error = '', repair = null } = failures[current] || {}
+  const { error = '', repair = null, again = null } = failures[current] || {}
+  const provider = selected
   const run = runs[current]
   const working = Object.keys(runs).filter((id) => id !== current).length
   const busy = !!run || !!exporting || comparing
@@ -289,8 +293,16 @@ function App() {
     setModal('')
     inputRef.current?.focus()
   }
-  async function submit(pasted, retry = false) {
-    const query = text.trim()
+  // Hand a request that an agent could not finish to another one. It gets the
+  // same conversation and part, so nothing has to be repeated.
+  function continueWith(id) {
+    if (!choose(id)) return
+    if (id === 'paste') {
+      setText(again.query)
+      setModal('paste')
+    } else submit({ ...again, using: id })
+  }
+  async function submit({ pasted, query = text.trim(), repair, using: provider = selected } = {}) {
     if (!query || busy) return
     if (status[provider] && !usable(status[provider])) {
       setModal('settings')
@@ -301,7 +313,7 @@ function App() {
       return
     }
     const data = contextFor(project, query)
-    if (retry && repair) data.repair = repair
+    if (repair) data.repair = repair
     if (provider === 'paste' && !pasted) {
       setModal('paste')
       return
@@ -325,7 +337,7 @@ function App() {
     const ctl = new AbortController()
     controllers.current.set(id, ctl)
     setRuns((old) => ({ ...old, [id]: job }))
-    setText('')
+    draft(id, (old) => (old.trim() === query ? '' : old))
     fail(id, null)
     const report = (progress) =>
       setRuns((old) => (old[id]?.id === job.id ? { ...old, [id]: { ...old[id], progress } } : old))
@@ -361,6 +373,7 @@ function App() {
         remember(job.id, mesh)
       }
       setWorkspace((ws) => finishRun(ws, job, result))
+      if (!local) setLimits(({ [provider]: over, ...others }) => others)
       if (elsewhere())
         setNotice({
           text: result.question
@@ -370,8 +383,11 @@ function App() {
         })
     } catch (e) {
       if (!ctl.signal.aborted) {
+        // A limit on one model leaves the agent's other models.
+        if (e.limit && !e.limit.model) setLimits((old) => ({ ...old, [provider]: e.limit }))
         fail(id, {
-          error: e.message,
+          error: [e.message, e.limit && limitText(e.limit)].filter(Boolean).join(' '),
+          again: !result && status[provider] ? { query, repair, from: provider } : null,
           repair:
             result?.recipe && status[provider]
               ? { recipe: result.recipe, error: e.message.slice(0, 500), query }
@@ -616,10 +632,13 @@ function App() {
             choose,
             toggleFavorite: (entry) => setFavorites((old) => toggleFavorite(old, entry)),
             loadModels,
+            limits,
             connect: () => setModal('settings'),
           }}
           canCompare={!!part}
-          fix={repair && repair.query === text.trim() ? () => submit(null, true) : null}
+          fix={repair && repair.query === text.trim() ? () => submit({ repair }) : null}
+          next={again && (nextAgent(status, again.from, limits) ?? 'paste')}
+          continueWith={continueWith}
           clearError={() => fail(current, null)}
           openModal={setModal}
           stop={() => controllers.current.get(current)?.abort()}
@@ -647,7 +666,13 @@ function App() {
       {modal === 'settings' && (
         <Settings onClose={close} {...{ status, models, prefs, setPref, refresh }} select={changeProvider} />
       )}
-      {modal === 'paste' && <PasteDialog onClose={close} data={contextFor(project, text)} submit={submit} />}
+      {modal === 'paste' && (
+        <PasteDialog
+          onClose={close}
+          data={contextFor(project, text)}
+          submit={(pasted) => submit({ pasted })}
+        />
+      )}
       {modal === 'projects' && (
         <Projects
           {...{ projects, current, runs, failures, create, open, remove, rename, upload }}

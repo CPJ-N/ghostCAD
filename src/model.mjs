@@ -53,6 +53,29 @@ export const usable = (state) => state === 'ready' || state === 'installed'
 export const firstAgent = (status) =>
   agentIds.find((id) => status[id] === 'ready') ?? agentIds.find((id) => usable(status[id])) ?? 'paste'
 
+// A limit is { model?, resets? }, where resets is a time in ms or the CLI's own words.
+export const usedUp = (limit, now = Date.now()) => !!limit && !(limit.resets <= now)
+// Another connected agent that can take over a request.
+export const nextAgent = (status, id, limits, now) =>
+  agentIds.find((other) => other !== id && usable(status[other]) && !usedUp(limits[other], now))
+function resetText(resets, now) {
+  if (!resets) return ''
+  if (typeof resets === 'string') return 'It resets ' + (/^\d/.test(resets) ? 'at ' : 'on ') + resets + '.'
+  const at = new Date(resets)
+  const day = at.toDateString() !== new Date(now).toDateString()
+  return (
+    'It resets ' +
+    (day
+      ? 'on ' + at.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) + ' '
+      : '') +
+    'at ' +
+    at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) +
+    '.'
+  )
+}
+export const limitText = ({ model, resets }, now = Date.now()) =>
+  [resetText(resets, now), model && 'Other models of this agent may still work.'].filter(Boolean).join(' ')
+
 export const statusText = {
   installed: 'CLI installed',
   ready: 'Connected',
@@ -146,8 +169,10 @@ export function addProject(workspace, project, keep = []) {
 }
 
 export function runLabel({ provider, progress = {} }) {
-  const { phase, title, operations } = progress
+  const { phase, title, operations, attempt, of } = progress
   if (phase === 'building') return 'Building solid…'
+  if (phase === 'retrying')
+    return agents[provider].name + ' is busy. Retry ' + attempt + (of ? ' of ' + of : '') + '…'
   if (phase === 'thinking') return agents[provider].name + ' is thinking…'
   if (phase !== 'writing') return 'Starting ' + agents[provider].name + '…'
   if (!title) return 'Writing the part…'

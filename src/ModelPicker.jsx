@@ -8,8 +8,10 @@ import {
   choiceLabel,
   effortsFor,
   levelName,
+  limitText,
   searchModels,
   usable,
+  usedUp,
 } from './model.mjs'
 
 // Browsers keep these shortcuts for their own tabs.
@@ -55,6 +57,7 @@ function Picker({
   choose,
   toggleFavorite,
   loadModels,
+  limits,
   connect,
   finish,
 }) {
@@ -132,6 +135,7 @@ function Picker({
       onClick={() => show(id)}
     >
       <AgentIcon id={id} size={19} />
+      {usedUp(limits[id]) && <i className="usedUp" />}
     </IconButton>
   )
   return (
@@ -164,6 +168,9 @@ function Picker({
             onKeyDown={onKeyDown}
           />
         </label>
+        {!starred && usedUp(limits[provider]) && (
+          <p className="limitNote">Usage limit reached. {limitText(limits[provider])}</p>
+        )}
         <div className="modelOptions">
           {options.map((m, i) => {
             const active = m.agent === provider && m.id === choice.model

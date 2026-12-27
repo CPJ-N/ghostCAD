@@ -53,7 +53,7 @@ export async function readReply(response, onProgress = () => {}) {
   } catch {
     outcome = null
   }
-  if (outcome?.error) throw new Error(outcome.error)
+  if (outcome?.error) throw Object.assign(new Error(outcome.error), { limit: outcome.limit })
   if (!outcome?.reply) throw new Error('The connection to the local agent server was lost. Try again.')
   return outcome.reply
 }

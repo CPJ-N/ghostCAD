@@ -2016,3 +2016,28 @@ dialog summary {
   height: 25px;
   margin: -4px -6px -4px 2px;
 }
+
+/* Usage limits */
+.fix {
+  align-items: center;
+  gap: 5px;
+}
+.usedUp {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid #fff;
+  border-radius: 50%;
+  background: #e08a2e;
+}
+.pickerModels .limitNote {
+  margin: 0 0 6px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: #fff3e9;
+  color: #9c431a;
+  font-size: 12px;
+  line-height: 1.4;
+}

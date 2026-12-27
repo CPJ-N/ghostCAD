@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowRight,
   ArrowUp,
   Braces,
   Check,
@@ -148,6 +149,8 @@ export default function Chat({
   setText,
   error,
   fix,
+  next,
+  continueWith,
   clearError,
   openModal,
   chooseExample,
@@ -283,6 +286,12 @@ export default function Chat({
               {fix && (
                 <button className="fix" onClick={fix}>
                   <RotateCcw size={13} /> Ask {agents[provider].name} to fix
+                </button>
+              )}
+              {next && (
+                <button className="fix" onClick={() => continueWith(next)}>
+                  {next === 'paste' ? 'Continue in another AI chat' : 'Continue with ' + agents[next].name}
+                  <ArrowRight size={13} />
                 </button>
               )}
             </span>

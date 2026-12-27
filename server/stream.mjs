@@ -14,7 +14,22 @@ function outline(text) {
   return progress
 }
 
-export const usageLimit = /(rate|usage|session|weekly)[ _]limit|rate_limited|quota/i
+// The CLIs word a used-up plan in many ways, and change them between versions.
+export const usageLimit =
+  /(rate|usage|session|weekly)[ _]limit|rate_limited|(hit|reached) your (\S+ ){0,3}limit|out of (\S+ )?(usage|credits)|quota|resource_exhausted|too many requests/i
+
+// When a plan can be used again: a time in ms, or the time as the CLI wrote it.
+const units = { h: 3600000, m: 60000, s: 1000 }
+export function resetOf(text, now = Date.now()) {
+  const wait = text.match(
+    /(?:\b(?:resets|try again|retry) in |quotaResetDelay\W+)((?:\d+(?:\.\d+)?[hms])+)/i,
+  )?.[1]
+  if (wait)
+    return now + [...wait.matchAll(/([\d.]+)([hms])/g)].reduce((ms, [, n, unit]) => ms + n * units[unit], 0)
+  return text.match(
+    /\b(?:resets|try again)(?: at| on)? ((?=[^.·(\n]*\d)(?!in )[^.·(\n]{3,40}?)\s*(?:[.·(\n]|$)/i,
+  )?.[1]
+}
 
 // giveUp is called when the CLI keeps retrying something that will not recover.
 export function createReader(id, onProgress = () => {}, giveUp = () => {}) {
@@ -32,8 +47,23 @@ export function createReader(id, onProgress = () => {}, giveUp = () => {}) {
     text += chunk
     report(outline(text))
   }
+  // Say that the CLI is waiting. Without this, minutes of retries look like work.
+  const retrying = (attempt, of) => report({ phase: 'retrying', attempt, of })
   const events = {
     claude(e) {
+      if (e.type === 'rate_limit_event') {
+        const { status, resetsAt, overageStatus = '', isUsingOverage } = e.rate_limit_info ?? {}
+        const paid = isUsingOverage || overageStatus.startsWith('allowed')
+        state.resets = status === 'rejected' && !paid && resetsAt ? resetsAt * 1000 : undefined
+      }
+      if (e.type === 'system' && e.subtype === 'api_retry') {
+        retrying(e.attempt, e.max_retries)
+        // The waits grow to half a minute each. A brief limit has cleared by now.
+        if (e.error === 'rate_limit' && e.attempt >= 5) {
+          state.failure = e.error
+          giveUp()
+        }
+      }
       if (e.type === 'stream_event') {
         const { type, content_block: block, delta } = e.event ?? {}
         if (type === 'message_start') text = ''
@@ -51,7 +81,11 @@ export function createReader(id, onProgress = () => {}, giveUp = () => {}) {
         write(e.item.text)
       }
       // An error event can precede a successful retry. The exit code decides.
-      if (e.type === 'error') state.failure = String(e.message ?? '')
+      if (e.type === 'error') {
+        state.failure = String(e.message ?? '')
+        const [, attempt, of] = state.failure.match(/reconnecting\D*(\d+)\/(\d+)/i) ?? []
+        if (of) retrying(Number(attempt), Number(of))
+      }
       if (e.type === 'turn.failed') state.failure = String(e.error?.message ?? state.failure)
     },
     antigravity(e) {

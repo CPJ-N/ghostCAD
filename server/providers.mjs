@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { parseReply, makePrompt } from '../cad/conversation.mjs'
 import { adapters, requestFile } from './agents.mjs'
-import { createReader, usageLimit } from './stream.mjs'
+import { createReader, resetOf, usageLimit } from './stream.mjs'
 
 // Neither may start with a dash, so a CLI cannot read one as an option.
 const modelPattern = /^[a-zA-Z0-9][a-zA-Z0-9._:/@+~-]{0,99}$/
@@ -142,13 +142,20 @@ export async function listModels(id, run = invoke) {
   }
 }
 
-function explain({ name, login }, failure, output) {
+function explain({ name, login }, { failure, resets }, output) {
   const reason = failure || output
+  if (usageLimit.test(reason)) {
+    // Some limits are for one model, such as "You've hit your Opus limit".
+    const model = reason.match(/(?:hit|reached) your ([A-Z]\w+) limit/)?.[1]
+    const until = resets ?? resetOf(reason)
+    return Object.assign(new Error(name + ' reached its ' + (model ?? 'usage') + ' limit.'), {
+      limit: { ...(model ? { model } : {}), ...(until ? { resets: until } : {}) },
+    })
+  }
   if (login && /sign(ed)? in|log(ged)? ?in\b|authenticat|credentials/i.test(reason))
-    return 'Sign in to ' + name + ' with ' + login + ' in a terminal and retry.'
-  if (usageLimit.test(reason)) return 'The agent reached its usage limit. Try another connected agent.'
-  if (failure) return name + ': ' + failure.split('\n')[0].slice(0, 300)
-  return name + ' stopped before returning a part. Check your connection, CLI version and login.'
+    return new Error('Sign in to ' + name + ' with ' + login + ' in a terminal and retry.')
+  if (failure) return new Error(name + ': ' + failure.split('\n')[0].slice(0, 300))
+  return new Error(name + ' stopped before returning a part. Check your connection, CLI version and login.')
 }
 
 export async function generate(data, { signal, run = invoke, onProgress } = {}) {
@@ -180,12 +187,12 @@ export async function generate(data, { signal, run = invoke, onProgress } = {}) 
       })
     } catch (e) {
       if (!giveUp.signal.aborted || signal?.aborted) throw e
-      throw new Error(explain(adapter, state.failure, ''))
+      throw explain(adapter, state, '')
     }
     const { code, stderr = '' } = result
     // Codex can report an error and then recover, so its exit code decides.
     if (code !== 0 || (state.failure && id !== 'codex'))
-      throw new Error(explain(adapter, state.failure, stderr + ' ' + state.answer))
+      throw explain(adapter, state, stderr + ' ' + state.answer)
     return parseReply(id === 'codex' ? await readFile(out, 'utf8') : state.answer)
   } finally {
     await rm(dir, { recursive: true, force: true })

@@ -159,7 +159,7 @@ test('a failure shows the reason the CLI gave, in one line', async () => {
   )
   await assert.rejects(
     fail('grok', { code: 1, lines: json({ type: 'error', message: 'rate_limit: Usage limit reached' }) }),
-    /usage limit. Try another/,
+    /reached its usage limit/,
   )
   // The event only says to check the logs. The log line has the reason.
   await assert.rejects(
@@ -193,7 +193,7 @@ test('an agent that silently retries a usage limit is stopped', async () => {
       { ...request, provider: 'opencode' },
       { run: fake('opencode', { lines: [], errors: [limit] }).run },
     ),
-    /usage limit. Try another/,
+    /reached its usage limit/,
   )
   const retry = (attempt) =>
     muse('task.lifecycle.status', {
@@ -209,7 +209,7 @@ test('an agent that silently retries a usage limit is stopped', async () => {
       { ...request, provider: 'muse' },
       { run: fake('muse', { lines: json(retry(1), retry(2), retry(3)) }).run },
     ),
-    /usage limit. Try another/,
+    /reached its usage limit/,
   )
   // A short wait that then succeeds is not a failure.
   const lines = [...json(retry(1)), ...cli.muse.lines]
