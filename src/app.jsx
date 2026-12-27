@@ -8,6 +8,7 @@ import {
   FileJson,
   Folder,
   Image,
+  LoaderCircle,
   PanelLeft,
   PanelLeftOpen,
   SquarePen,
@@ -19,20 +20,25 @@ import { Examples, Settings, PasteDialog, Projects, Help } from './Dialogs.jsx'
 import Chat from './Chat.jsx'
 import { Viewport } from './Viewport.jsx'
 import {
+  addProject,
   agents,
   agentEfforts,
   appendTurn,
   contextFor,
   filename,
+  finishRun,
   loadPrefs,
   loadWorkspace,
+  maxRuns,
   modelPattern,
   prefsKey,
   storeKey,
   newProject,
   unpackProject,
   templateReply,
+  uid,
 } from './model.mjs'
+import { getProviders, requestPart } from './bridge.mjs'
 import { fromSample, compute } from './kernel.mjs'
 import { parseReply } from '../cad/conversation.mjs'
 import './app.css'
@@ -50,22 +56,6 @@ function download(blob, name) {
 
 const localFile = location.protocol === 'file:'
 const initialStatus = localFile ? 'offline' : 'checking'
-async function getJSON(path, body, signal) {
-  let response
-  try {
-    response = await fetch('/api/' + path, {
-      method: body ? 'POST' : 'GET',
-      headers: { 'X-GhostCAD': '1', 'Content-Type': 'application/json' },
-      signal,
-      body: body && JSON.stringify(body),
-    })
-  } catch {
-    throw new Error('The local agent server is unavailable. Start it with npm run dev.')
-  }
-  const data = await response.json()
-  if (!response.ok) throw new Error(data.error || 'Local agent unavailable.')
-  return data
-}
 
 function App() {
   const [workspace, setWorkspace] = useState(loadWorkspace)
@@ -74,12 +64,13 @@ function App() {
   const versions = project.turns.filter((t) => t.recipe)
   const version = versions.find((t) => t.version === project.active)
   const [tab, setTab] = useState('chat')
-  const [text, setText] = useState('')
-  const [error, setError] = useState('')
-  const [repair, setRepair] = useState(null)
-  const [notice, setNotice] = useState('')
+  // Drafts, failures and running agents are keyed by project, so each
+  // conversation carries on while another one is open.
+  const [drafts, setDrafts] = useState({})
+  const [failures, setFailures] = useState({})
+  const [runs, setRuns] = useState({})
+  const [notice, setNotice] = useState(null)
   const [modal, setModal] = useState('')
-  const [pending, setPending] = useState(null)
   const [exporting, setExporting] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [status, setStatus] = useState({
@@ -98,19 +89,29 @@ function App() {
   const [, redraw] = useState(0)
   const agentChosen = useRef(false)
   const parts = useRef(new Map())
-  const controller = useRef(null)
+  const controllers = useRef(new Map())
+  const viewing = useRef(null)
+  viewing.current = { project: current, version: version?.id }
   const inputRef = useRef(null),
     canvasRef = useRef(null),
     fileRef = useRef(null)
-  const busy = !!pending || !!exporting || comparing
+  const text = drafts[current] || ''
+  const { error = '', repair = null } = failures[current] || {}
+  const run = runs[current]
+  const working = Object.keys(runs).filter((id) => id !== current).length
+  const busy = !!run || !!exporting || comparing
   const getPart = (t) => (t?.sample ? fromSample(t.sample) : parts.current.get(t?.id))
   const part = getPart(version)
   function remember(id, mesh) {
     const cache = parts.current
     cache.set(id, mesh)
-    if (cache.size > 25) cache.delete(cache.keys().next().value)
+    if (cache.size > 25)
+      cache.delete([...cache.keys()].find((key) => key !== id && key !== viewing.current.version))
     redraw((n) => n + 1)
   }
+  const draft = (id, change) => setDrafts((old) => ({ ...old, [id]: change(old[id] || '') }))
+  const setText = (value) => draft(current, () => value)
+  const fail = (id, failure) => setFailures((old) => ({ ...old, [id]: failure }))
   function stopCompare() {
     compareJob.current?.abort()
     setCompare(null)
@@ -129,7 +130,7 @@ function App() {
       remember(turn.id, mesh)
       setCompare({ part: mesh, before: turn.version, after: version.version })
     } catch (e) {
-      if (!job.signal.aborted) setNotice(e.message)
+      if (!job.signal.aborted) setNotice({ text: e.message })
     } finally {
       if (!job.signal.aborted) setComparing(false)
     }
@@ -140,22 +141,19 @@ function App() {
   function open(id) {
     stopCompare()
     setWorkspace((ws) => ({ ...ws, current: id }))
-    setText('')
-    setRepair(null)
-    setError('')
+    setNotice(null)
     setTab('chat')
     setModal('')
     setExpanded(false)
   }
   function create(p = newProject()) {
-    setWorkspace((ws) => ({
-      ...ws,
-      projects: [p, ...ws.projects.filter((other) => other.turns.length || other.title !== 'New project')],
-    }))
+    const keep = [...Object.keys(runs), ...Object.keys(drafts).filter((id) => drafts[id].trim())]
+    setWorkspace((ws) => addProject(ws, p, keep))
     open(p.id)
     requestAnimationFrame(() => inputRef.current?.focus())
   }
   function remove(id) {
+    controllers.current.get(id)?.abort()
     const remaining = projects.filter((p) => p.id !== id)
     if (!remaining.length) remaining.push(newProject())
     setWorkspace({ projects: remaining, current: id === current ? remaining[0].id : current })
@@ -168,8 +166,7 @@ function App() {
     if (!busy) {
       stopCompare()
       update({ ...project, active: v })
-      setRepair(null)
-      setError('')
+      fail(current, null)
     }
   }
   function upload() {
@@ -185,7 +182,7 @@ function App() {
       create(p)
     } catch {
       setModal('')
-      setNotice('Could not open the project. Choose a valid GhostCAD JSON file under 5 MB.')
+      setNotice({ text: 'Could not open the project. Choose a valid GhostCAD JSON file under 5 MB.' })
     }
   }
 
@@ -207,7 +204,7 @@ function App() {
   }, [prefs])
   useEffect(() => {
     if (!notice) return
-    const id = setTimeout(() => setNotice(''), 5000)
+    const id = setTimeout(() => setNotice(null), notice.project ? 9000 : 5000)
     return () => clearTimeout(id)
   }, [notice])
   useEffect(() => {
@@ -241,7 +238,7 @@ function App() {
     if (localFile) return
     setStatus({ codex: 'checking', claude: 'checking', copilot: 'checking' })
     try {
-      const result = await getJSON('providers')
+      const result = await getProviders()
       setStatus(result)
       if (!agentChosen.current)
         setProvider(
@@ -267,10 +264,9 @@ function App() {
       return
     }
     agentChosen.current = true
-    setRepair(null)
+    fail(current, null)
     setModal('')
     setProvider(id)
-    setError('')
     inputRef.current?.focus()
   }
   async function submit(pasted, retry = false) {
@@ -278,6 +274,10 @@ function App() {
     if (!query || busy) return
     if (status[provider] && !['ready', 'installed'].includes(status[provider])) {
       setModal('settings')
+      return
+    }
+    if (Object.keys(runs).length >= maxRuns) {
+      fail(current, { error: maxRuns + ' agents are already working. Wait for one to finish or stop one.' })
       return
     }
     const data = contextFor(project, query)
@@ -288,27 +288,36 @@ function App() {
     }
     stopCompare()
     setTab('chat')
-    setError('')
     setModal('')
-    const ctl = new AbortController()
-    controller.current = ctl
-    setPending({
-      query,
-      label:
-        provider === 'local' || pasted ? 'Building solid…' : 'Designing with ' + agents[provider].name + '…',
-    })
-    setText('')
-    setRepair(null)
-    let result
+    const id = project.id
+    const local = provider === 'local' || !!pasted
     const meta =
-      !pasted && agentEfforts[provider]
+      !local && agentEfforts[provider]
         ? {
             model: modelPattern.test(prefs?.[provider]?.model || '') ? prefs[provider].model : '',
-            effort: agentEfforts[provider].includes(prefs?.[provider]?.effort)
-              ? prefs[provider].effort
-              : '',
+            effort: agentEfforts[provider].includes(prefs?.[provider]?.effort) ? prefs[provider].effort : '',
           }
         : {}
+    const job = {
+      id: uid(),
+      project: id,
+      base: project.active,
+      query,
+      provider,
+      meta,
+      started: Date.now(),
+      progress: local ? { phase: 'building' } : undefined,
+    }
+    const ctl = new AbortController()
+    controllers.current.set(id, ctl)
+    setRuns((old) => ({ ...old, [id]: job }))
+    setText('')
+    fail(id, null)
+    const report = (progress) =>
+      setRuns((old) => (old[id]?.id === job.id ? { ...old, [id]: { ...old[id], progress } } : old))
+    const elsewhere = () => viewing.current.project !== id
+    const name = (title) => (project.title === 'New project' && title) || project.title
+    let result
     try {
       result =
         pasted ||
@@ -316,8 +325,7 @@ function App() {
           ? templateReply(query, version)
           : parseReply(
               JSON.stringify(
-                await getJSON(
-                  'generate',
+                await requestPart(
                   {
                     ...data,
                     provider,
@@ -325,36 +333,49 @@ function App() {
                     ...(meta.effort ? { effort: meta.effort } : {}),
                   },
                   ctl.signal,
+                  report,
                 ),
               ),
             ))
       if (ctl.signal.aborted) return
-      const next = appendTurn(project, query, provider, result, meta)
       if (result.recipe) {
-        setPending({ query, label: 'Building solid…' })
+        report({ phase: 'building' })
         const mesh = result.sample
           ? fromSample(result.sample)
           : await compute(result.recipe, null, ctl.signal)
         if (ctl.signal.aborted) return
-        remember(next.turns.at(-1).id, mesh)
+        remember(job.id, mesh)
       }
-      update(next)
+      setWorkspace((ws) => finishRun(ws, job, result))
+      if (elsewhere())
+        setNotice({
+          text: result.question
+            ? agents[provider].name + ' has a question about ' + name()
+            : name(result.title) + ' is ready',
+          project: id,
+        })
     } catch (e) {
       if (!ctl.signal.aborted) {
-        setError(e.message)
-        if (result?.recipe && status[provider])
-          setRepair({ recipe: result.recipe, error: e.message.slice(0, 500), query })
+        fail(id, {
+          error: e.message,
+          repair:
+            result?.recipe && status[provider]
+              ? { recipe: result.recipe, error: e.message.slice(0, 500), query }
+              : null,
+        })
+        if (elsewhere()) setNotice({ text: name(result?.title) + ': ' + e.message, project: id })
       }
-      setText((old) => old || query)
+      draft(id, (old) => old || query)
     } finally {
-      if (controller.current === ctl) {
-        setPending(null)
-        controller.current = null
-      }
+      if (controllers.current.get(id) === ctl) controllers.current.delete(id)
+      setRuns((old) => {
+        if (old[id]?.id !== job.id) return old
+        const { [id]: done, ...rest } = old
+        return rest
+      })
     }
   }
   function chooseExample(s) {
-    if (busy) return
     const result = templateReply(s.prompt)
     const next = appendTurn(newProject(), s.prompt, 'local', result)
     create(next)
@@ -378,7 +399,7 @@ function App() {
         download(await new Promise((done) => canvasRef.current.toBlob(done, 'image/png')), name + '.png')
       else download(await compute(version.recipe, format), name + '.' + format)
     } catch (e) {
-      setNotice(e.message)
+      setNotice({ text: e.message })
     } finally {
       setExporting('')
     }
@@ -392,27 +413,26 @@ function App() {
     <div className="emptyView">
       <Box size={52} strokeWidth={1.05} />
       <h2>Your part will appear here</h2>
-      <p>Send a prompt or open an example to start.</p>
-      <button className="secondary" disabled={busy} onClick={() => setModal('examples')}>
-        Browse examples
-      </button>
+      {!run && (
+        <>
+          <p>Send a prompt or open an example to start.</p>
+          <button className="secondary" onClick={() => setModal('examples')}>
+            Browse examples
+          </button>
+        </>
+      )}
     </div>
   )
   return (
     <div className={'app' + (expanded ? ' expanded' : '')}>
       <header>
         <div className="brand">
-          <button
-            className="wordmark"
-            onClick={() => setModal('projects')}
-            disabled={busy}
-            title="GhostCAD projects"
-          >
+          <button className="wordmark" onClick={() => setModal('projects')} title="GhostCAD projects">
             <img src="./ghost.svg" alt="" />
             GhostCAD
           </button>
           <div className="brandActions">
-            <IconButton title="New project" disabled={busy} onClick={() => create()}>
+            <IconButton title="New project" onClick={() => create()}>
               <SquarePen />
             </IconButton>
             <IconButton title={expanded ? 'Show chat' : 'Hide chat'} onClick={() => setExpanded(!expanded)}>
@@ -424,7 +444,6 @@ function App() {
           <button
             title="Open projects"
             aria-label="Open projects"
-            disabled={busy}
             className="crumb"
             onClick={() => setModal('projects')}
           >
@@ -432,12 +451,7 @@ function App() {
             <span>Projects</span>
           </button>
           <ChevronRight className="crumbArrow" size={15} />
-          <button
-            disabled={busy}
-            className="projectTitle"
-            onClick={() => setModal('projects')}
-            title={project.title}
-          >
+          <button className="projectTitle" onClick={() => setModal('projects')} title={project.title}>
             {project.title}
           </button>
           {version && (
@@ -457,6 +471,17 @@ function App() {
                 ))}
             </Menu>
           )}
+          {working > 0 && (
+            <button
+              className="working"
+              title="Show agents working in other projects"
+              aria-label={working + (working === 1 ? ' other agent working' : ' other agents working')}
+              onClick={() => setModal('projects')}
+            >
+              <LoaderCircle size={13} className="spin" />
+              {working} <span>working</span>
+            </button>
+          )}
           <span
             className={'saveState ' + (saved ? '' : 'failed')}
             title={saved ? 'Stored in this browser' : 'Storage is unavailable. Export a backup.'}
@@ -467,7 +492,7 @@ function App() {
           <Menu
             label="Export"
             align="right exports"
-            disabled={busy || !version}
+            disabled={!!exporting || !version}
             buttonClass="primary exportButton"
             trigger={
               <>
@@ -503,11 +528,10 @@ function App() {
             version,
             status,
             provider,
-            prefs,
             changeProvider,
             submit,
             busy,
-            pending,
+            run,
             select,
             getPart,
             tab,
@@ -523,9 +547,9 @@ function App() {
           }}
           canCompare={!!part}
           fix={repair && repair.query === text.trim() ? () => submit(null, true) : null}
-          clearError={() => setError('')}
+          clearError={() => fail(current, null)}
           openModal={setModal}
-          stop={() => controller.current?.abort()}
+          stop={() => controllers.current.get(current)?.abort()}
         />
       )}
       <Viewport
@@ -537,7 +561,10 @@ function App() {
       />
       {notice && (
         <div className="toast" role="alert">
-          {notice}
+          {notice.text}
+          {notice.project && projects.some((p) => p.id === notice.project) && (
+            <button onClick={() => open(notice.project)}>Open</button>
+          )}
         </div>
       )}
       <input type="file" hidden ref={fileRef} accept=".json,application/json" onChange={importFile} />
@@ -546,7 +573,10 @@ function App() {
       )}
       {modal === 'paste' && <PasteDialog onClose={close} data={contextFor(project, text)} submit={submit} />}
       {modal === 'projects' && (
-        <Projects {...{ projects, current, create, open, remove, rename, upload }} onClose={close} />
+        <Projects
+          {...{ projects, current, runs, failures, create, open, remove, rename, upload }}
+          onClose={close}
+        />
       )}
       {modal === 'help' && <Help onClose={close} />}
       {modal === 'examples' && (

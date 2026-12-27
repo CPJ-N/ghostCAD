@@ -302,6 +302,19 @@ header {
 .warning {
   color: #af4a22;
 }
+.working {
+  height: 26px;
+  padding: 0 9px 0 7px;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 520;
+  white-space: nowrap;
+  color: #275eae;
+  background: #e9f1ff;
+}
+.working:hover {
+  background: #dbe8fd;
+}
 .exportButton {
   padding: 0 11px 0 14px;
   gap: 8px;
@@ -499,6 +512,20 @@ header {
   gap: 8px;
   color: #69717c;
   font-size: 13px;
+}
+.generating time {
+  color: #9aa1ab;
+  font-variant-numeric: tabular-nums;
+}
+.runLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.projects .generating {
+  font-size: 12px;
+  font-weight: 410;
 }
 .timeline section {
   margin: 0 0 24px;
@@ -1114,8 +1141,8 @@ dialog summary {
 }
 .toast {
   position: fixed;
-  bottom: 16px;
-  left: 50%;
+  top: calc(var(--bar) + 18px);
+  left: calc((100% + var(--panel)) / 2);
   transform: translateX(-50%);
   background: #252a32;
   color: white;
@@ -1125,6 +1152,17 @@ dialog summary {
   font-size: 13px;
   max-width: 90vw;
   width: max-content;
+}
+.app.expanded .toast {
+  left: 50%;
+}
+.toast button {
+  margin-left: 14px;
+  color: #a9cbff;
+  font-weight: 590;
+}
+.toast button:hover {
+  color: white;
 }
 
 @media (max-width: 1120px) {
@@ -1208,6 +1246,13 @@ dialog summary {
   :root {
     --bar: 53px;
     --gutter: 16px;
+  }
+  .toast {
+    top: calc(var(--bar) + 10px);
+    left: 50%;
+  }
+  .working span {
+    display: none;
   }
   .app {
     grid-template-columns: 1fr;

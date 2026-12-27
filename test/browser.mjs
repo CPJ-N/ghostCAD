@@ -1,49 +1,23 @@
-// Optional real-browser tests. All model traffic terminates at this in-memory fixture.
-import { chromium } from 'playwright'
+// Optional real-browser tests of one design from first look to export.
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
-import { createHandler } from '../server/http.mjs'
+import { openApp } from './fixture.mjs'
 
-const browser = await chromium.launch()
 const requests = []
-const errors = []
-const server = createServer()
-try {
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const { port } = server.address()
-  server.on(
-    'request',
-    createHandler(port, {
-      listProviders: async () => ({ codex: 'ready', claude: 'ready', copilot: 'missing' }),
-      generate: async (data) => {
-        requests.push(data)
-        return {
-          title: 'Test plate',
-          summary: 'Generated a test plate.',
-          recipe: [
-            { type: 'box', size: [70, 40, 8] },
-            ...(data.provider === 'claude' ? [{ type: 'cylinder', radius: 10, height: 12, cut: true }] : []),
-          ],
-        }
-      },
-    }),
-  )
-  const page = await browser.newPage({ viewport: { width: 1366, height: 840 } })
-  page.setDefaultTimeout(20000)
-  page.on('pageerror', (e) => errors.push(e.message))
-  const button = (name) => page.getByRole('button', { name, exact: true }).first()
-  const click = (name) => button(name).click()
-  const send = async (prompt) => {
-    await page.getByRole('textbox', { name: 'Design prompt' }).fill(prompt)
-    await click('Send prompt')
+const app = await openApp(async (data) => {
+  requests.push(data)
+  return {
+    title: 'Test plate',
+    summary: 'Generated a test plate.',
+    recipe: [
+      { type: 'box', size: [70, 40, 8] },
+      ...(data.provider === 'claude' ? [{ type: 'cylinder', radius: 10, height: 12, cut: true }] : []),
+    ],
   }
+})
+const { page, click, send, dimensions, errors } = app
+try {
   const scene = page.locator('canvas.scene')
-  const dimensions = async (expected) =>
-    page.locator('.viewInfo button').filter({ hasText: expected }).waitFor()
-  await page.goto('http://127.0.0.1:' + port)
   await dimensions('146 × 90 × 104 mm')
   await page.getByRole('button', { name: /Versions/ }).click()
   await click('Compare with v2')
@@ -101,6 +75,5 @@ try {
   assert.deepEqual(errors, [])
   console.log('Browser checks passed.')
 } finally {
-  await browser.close()
-  server.close()
+  await app.close()
 }

@@ -51,6 +51,16 @@ test('revolutions, fillets, chamfers, holes, rotations and rounded slots', () =>
   near(measureVolume(fillet), 20000 - 10 * (16 - Math.PI * 4))
 })
 
+test('rounded parts report their true size and center instead of spline control points', () => {
+  const cylinder = inspect(buildPart([{ type: 'cylinder', radius: 20, height: 10, round: 2 }]))
+  cylinder.dimensions.forEach((v, i) => near(v, [40, 40, 10][i], 1e-3))
+  const plate = inspect(
+    buildPart([{ type: 'box', size: [60, 90, 6], corner: 8, round: 1.5, rotate: [90, 0, 0], at: [5, 3, 7] }]),
+  )
+  plate.dimensions.forEach((v, i) => near(v, [60, 6, 90][i], 1e-3))
+  plate.center.forEach((v, i) => near(v, [5, 3, 7][i], 1e-3))
+})
+
 test('bad input, empty cuts and disconnected pieces are rejected', () => {
   for (const recipe of [
     null,
@@ -129,27 +139,17 @@ test('lofts and polar or linear drilling patterns preserve analytic volume', () 
 })
 
 test('cross-section clipping discards geometry past the cut plane and exposes interior back faces', () => {
-  const hollow = inspect(
-    buildPart([box, { type: 'box', size: [30, 20, 14], cut: true }]),
-  )
+  const hollow = inspect(buildPart([box, { type: 'box', size: [30, 20, 14], cut: true }]))
   const full = renderPixels(hollow, { ...defaultCamera, pitch: Math.PI / 2, yaw: 0 }, 200, 200)
-  const sliced = renderPixels(
-    hollow,
-    { ...defaultCamera, pitch: Math.PI / 2, yaw: 0 },
-    200,
-    200,
-    { section: { axis: 'Z', position: 0.5, flip: false } },
-  )
+  const sliced = renderPixels(hollow, { ...defaultCamera, pitch: Math.PI / 2, yaw: 0 }, 200, 200, {
+    section: { axis: 'Z', position: 0.5, flip: false },
+  })
   const zTop = full.depth[100 * 200 + 45]
   assert.notEqual(zTop, -Infinity)
   assert(sliced.depth[100 * 200 + 45] < zTop)
-  const edgeSliced = renderPixels(
-    hollow,
-    { ...defaultCamera, yaw: 0.56, pitch: 0.49 },
-    220,
-    220,
-    { section: { axis: 'Y', position: 0.5, flip: true } },
-  )
+  const edgeSliced = renderPixels(hollow, { ...defaultCamera, yaw: 0.56, pitch: 0.49 }, 220, 220, {
+    section: { axis: 'Y', position: 0.5, flip: true },
+  })
   let warmPixels = 0
   for (let i = 0; i < edgeSliced.pixels.length; i += 4)
     if (edgeSliced.pixels[i] > edgeSliced.pixels[i + 2] + 35) warmPixels++

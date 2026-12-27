@@ -72,7 +72,7 @@ export function appendTurn(project, request, provider, result, meta = {}) {
   const last = project.turns.filter((t) => t.recipe).at(-1)
   const version = result.recipe ? (last?.version ?? 0) + 1 : null
   const turn = {
-    id: uid(),
+    id: meta.id ?? uid(),
     request,
     provider,
     response: result.question || result.summary,
@@ -91,6 +91,43 @@ export function appendTurn(project, request, provider, result, meta = {}) {
     turns: [...project.turns, turn],
     active: version ?? project.active,
   }
+}
+
+// Agents can work in several projects at once. A run records the version it
+// started from and rejoins the latest state of its own project when it ends.
+export const maxRuns = 4
+export function finishRun(workspace, run, result) {
+  return {
+    ...workspace,
+    projects: workspace.projects.map((p) =>
+      p.id === run.project
+        ? appendTurn({ ...p, active: run.base }, run.query, run.provider, result, { ...run.meta, id: run.id })
+        : p,
+    ),
+  }
+}
+
+// Clear out unused projects, except those with a run or a draft in progress.
+export function addProject(workspace, project, keep = []) {
+  const others = workspace.projects.filter(
+    (p) => p.turns.length || p.title !== 'New project' || keep.includes(p.id),
+  )
+  return { projects: [project, ...others], current: project.id }
+}
+
+export function runLabel({ provider, progress = {} }) {
+  const { phase, title, operations } = progress
+  if (phase === 'building') return 'Building solid…'
+  if (phase === 'thinking') return agents[provider].name + ' is thinking…'
+  if (phase !== 'writing') return 'Starting ' + agents[provider].name + '…'
+  if (!title) return 'Writing the part…'
+  const count = operations ? ' · ' + operations + (operations === 1 ? ' operation' : ' operations') : ''
+  return 'Writing ' + title + count
+}
+
+export function elapsed(ms) {
+  const s = Math.floor(ms / 1000)
+  return s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's'
 }
 
 // Follow the selected branch, so restoring V1 and asking for a change does

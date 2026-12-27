@@ -57,6 +57,19 @@ export function createHandler(port, providers = { generate, listProviders }) {
       return send(403, { error: 'Expected a local JSON request.' })
     const controller = new AbortController()
     res.on('close', () => controller.abort())
+    // One JSON object per line: any number of progress updates, then a reply or an error.
+    let streaming = false
+    function stream(event) {
+      if (res.destroyed) return
+      if (!streaming) res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
+      streaming = true
+      res.write(JSON.stringify(event) + '\n')
+    }
+    function finish(failure) {
+      if (!streaming) return send(400, failure)
+      stream(failure)
+      res.end('')
+    }
     try {
       let body = ''
       req.setEncoding('utf8')
@@ -64,10 +77,14 @@ export function createHandler(port, providers = { generate, listProviders }) {
         body += chunk
         if (body.length > 128000) return send(413, { error: 'Request is too large.' })
       }
-      const reply = await providers.generate(JSON.parse(body), controller.signal)
-      send(200, reply)
+      const reply = await providers.generate(JSON.parse(body), {
+        signal: controller.signal,
+        onProgress: (progress) => stream({ progress }),
+      })
+      stream({ reply })
+      res.end('')
     } catch (e) {
-      send(400, {
+      finish({
         error:
           e instanceof SyntaxError
             ? 'Invalid request.'

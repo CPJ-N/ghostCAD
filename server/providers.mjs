@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { parseReply, makePrompt } from '../cad/conversation.mjs'
+import { createReader } from './stream.mjs'
 
 const commands = { codex: 'codex', claude: 'claude', copilot: 'copilot' }
 const descriptions = { codex: 'Codex', claude: 'Claude Code', copilot: 'GitHub Copilot' }
@@ -37,7 +38,8 @@ function sessionEnv() {
   return env
 }
 
-export function invoke(binary, args, { cwd, input = '', signal, timeout = 180000 } = {}) {
+// With onLine, output is delivered line by line and not collected.
+export function invoke(binary, args, { cwd, input = '', signal, timeout = 600000, onLine } = {}) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('Generation stopped.'))
     const proc = spawn(binary, args, {
@@ -50,6 +52,7 @@ export function invoke(binary, args, { cwd, input = '', signal, timeout = 180000
     })
     let stdout = '',
       stderr = '',
+      received = 0,
       failure,
       killTimer
     const kill = (type) => {
@@ -75,8 +78,13 @@ export function invoke(binary, args, { cwd, input = '', signal, timeout = 180000
     proc.stdout.setEncoding('utf8')
     proc.stderr.setEncoding('utf8')
     proc.stdout.on('data', (chunk) => {
-      if (stdout.length < 1500000) stdout += chunk
-      else stop('Agent response is too large.')
+      received += chunk.length
+      if (received > (onLine ? 20000000 : 1500000)) return stop('Agent response is too large.')
+      stdout += chunk
+      if (!onLine) return
+      const lines = stdout.split('\n')
+      stdout = lines.pop()
+      lines.forEach(onLine)
     })
     proc.stderr.on('data', (chunk) => {
       stderr = (stderr + chunk).slice(-10000)
@@ -87,6 +95,7 @@ export function invoke(binary, args, { cwd, input = '', signal, timeout = 180000
       clearTimeout(timer)
       clearTimeout(killTimer)
       signal?.removeEventListener('abort', abort)
+      if (onLine && stdout) onLine(stdout)
       if (failure) reject(failure)
       else resolve({ code, stdout: stdout.trim(), stderr: stderr.trim() })
     })
@@ -122,7 +131,7 @@ export async function listProviders() {
   return Object.fromEntries(Object.keys(commands).map((id, i) => [id, statuses[i]]))
 }
 
-export async function generate(data, signal, run = invoke) {
+export async function generate(data, { signal, run = invoke, onProgress } = {}) {
   const id = data?.provider
   if (!Object.hasOwn(commands, id)) throw new Error('Choose Codex, Claude Code or GitHub Copilot.')
   const { model, effort } = validateModelOptions(id, data?.model, data?.effort)
@@ -137,6 +146,7 @@ export async function generate(data, signal, run = invoke) {
       id === 'codex'
         ? [
             'exec',
+            '--json',
             '--skip-git-repo-check',
             '--ephemeral',
             '--ignore-user-config',
@@ -170,8 +180,14 @@ export async function generate(data, signal, run = invoke) {
           : [
               '-p',
               '--output-format',
-              'text',
+              'stream-json',
+              '--verbose',
+              '--include-partial-messages',
               '--tools',
+              '',
+              // Personal instructions, hooks and plugins do not belong in a part
+              // request, and they use up the plan's allowance.
+              '--setting-sources',
               '',
               '--no-session-persistence',
               '--strict-mcp-config',
@@ -179,18 +195,28 @@ export async function generate(data, signal, run = invoke) {
               ...(model ? ['--model', model] : []),
               ...(effort ? ['--effort', effort] : []),
             ]
-    const { code, stdout, stderr } = await run(commands[id], args, { cwd: dir, input, signal })
-    if (code !== 0) {
-      if (id === 'copilot' && /login|sign in|authenticat/i.test(stderr + ' ' + stdout))
+    const reader = createReader(id, onProgress)
+    const { code, stderr = '' } = await run(commands[id], args, {
+      cwd: dir,
+      input,
+      signal,
+      onLine: reader.line,
+    })
+    const { answer, failure } = reader.state
+    if (code !== 0 || (failure && id === 'claude')) {
+      const reason = failure || stderr + ' ' + answer
+      if (id === 'copilot' && /login|sign in|authenticat/i.test(reason))
         throw new Error('Sign in with copilot login in a terminal and retry.')
-      if (/rate.limit|usage.limit|quota/i.test(stderr + ' ' + stdout))
+      if (/(rate|usage|session|weekly).limit|quota/i.test(reason))
         throw new Error('The agent reached its usage limit. Try another connected agent.')
       throw new Error(
-        descriptions[id] + ' stopped before returning a part. Check your connection, CLI version and login.',
+        failure
+          ? descriptions[id] + ': ' + failure.slice(0, 300)
+          : descriptions[id] +
+              ' stopped before returning a part. Check your connection, CLI version and login.',
       )
     }
-    const answer = id === 'codex' ? await readFile(out, 'utf8') : stdout
-    return parseReply(answer)
+    return parseReply(id === 'codex' ? await readFile(out, 'utf8') : answer)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

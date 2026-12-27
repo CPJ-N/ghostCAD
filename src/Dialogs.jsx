@@ -11,7 +11,7 @@ import {
   FolderOpen,
   ArrowRight,
 } from 'lucide-react'
-import { AgentIcon, Dialog, IconButton } from './controls.jsx'
+import { AgentIcon, Dialog, IconButton, RunStatus } from './controls.jsx'
 import { agents, agentEfforts, statusText } from './model.mjs'
 import { starters } from '../cad/examples.mjs'
 import { makePrompt, parseReply } from '../cad/conversation.mjs'
@@ -197,7 +197,18 @@ export function PasteDialog({ data, onClose, submit }) {
   )
 }
 
-export function Projects({ projects, current, onClose, create, open, remove, rename, upload }) {
+export function Projects({
+  projects,
+  current,
+  runs,
+  failures,
+  onClose,
+  create,
+  open,
+  remove,
+  rename,
+  upload,
+}) {
   const [editing, setEditing] = useState(null),
     [deleting, setDeleting] = useState(null)
   const name = useRef(null)
@@ -233,7 +244,9 @@ export function Projects({ projects, current, onClose, create, open, remove, ren
                 </form>
               ) : deleting === p.id ? (
                 <>
-                  <span>Delete “{p.title}” and its versions?</span>
+                  <span>
+                    Delete “{p.title}” and its versions?{runs[p.id] && ' This stops its agent.'}
+                  </span>
                   <button className="secondary" onClick={() => setDeleting(null)}>
                     Cancel
                   </button>
@@ -252,11 +265,18 @@ export function Projects({ projects, current, onClose, create, open, remove, ren
                   <button className="projectName" onClick={() => open(p.id)}>
                     <FolderOpen size={19} />
                     <span>
-                      {p.title}
-                      <small>
-                        {p.example ? 'Example · ' : ''}
-                        {p.turns.filter((t) => t.recipe).length} versions
-                      </small>
+                      {runs[p.id] && p.title === 'New project' ? runs[p.id].query : p.title}
+                      {runs[p.id] ? (
+                        <RunStatus run={runs[p.id]} />
+                      ) : (
+                        <small className={failures[p.id]?.error ? 'warning' : ''}>
+                          {failures[p.id]?.error
+                            ? 'Needs attention'
+                            : (p.example ? 'Example · ' : '') +
+                              p.turns.filter((t) => t.recipe).length +
+                              ' versions'}
+                        </small>
+                      )}
                     </span>
                     {current === p.id && <Check size={16} />}
                   </button>
@@ -276,7 +296,7 @@ export function Projects({ projects, current, onClose, create, open, remove, ren
           <Upload size={16} />
           Import project
         </button>
-        <button className="primary" onClick={create}>
+        <button className="primary" onClick={() => create()}>
           <Plus size={16} />
           New project
         </button>

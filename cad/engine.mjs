@@ -155,12 +155,29 @@ function validateSolid(solid) {
   }
 }
 
+// The default bounding box encloses spline control points, so rounded parts
+// measure too large. Measure the surface itself, without the shape tolerance.
+function bounds(solid) {
+  const oc = getOC()
+  const box = new oc.Bnd_Box_1()
+  try {
+    oc.BRepBndLib.AddOptimal(solid.wrapped, box, false, false)
+    const [min, max] = [box.CornerMin(), box.CornerMax()]
+    const result = [min, max].map((p) => [p.X(), p.Y(), p.Z()])
+    min.delete()
+    max.delete()
+    return result
+  } finally {
+    box.delete()
+  }
+}
+
 const detail = { tolerance: 0.04, angularTolerance: 0.12 }
 export function inspect(solid) {
   const volume = measureVolume(solid)
   if (!Number.isFinite(volume) || volume <= 0) throw new Error('The result has no solid volume.')
   const area = measureArea(solid)
-  const [min, max] = solid.boundingBox.bounds
+  const [min, max] = bounds(solid)
   const dimensions = max.map((v, i) => v - min[i])
   const { vertices, normals, triangles } = solid.mesh(detail)
   if (!triangles.length || triangles.length > 3000000 || !vertices.every(Number.isFinite))

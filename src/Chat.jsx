@@ -13,11 +13,10 @@ import {
   Settings2,
   Square,
   Boxes,
-  LoaderCircle,
   X,
   RotateCcw,
 } from 'lucide-react'
-import { AgentIcon, IconButton, Menu, Item } from './controls.jsx'
+import { AgentIcon, IconButton, Menu, Item, RunStatus } from './controls.jsx'
 import { agents, filename, statusText } from './model.mjs'
 import { describeOperation, diffRecipes } from '../cad/recipe.mjs'
 import { Thumbnail } from './Viewport.jsx'
@@ -49,7 +48,10 @@ function RecipeView({ version, compare, beforeVersion }) {
   const [raw, setRaw] = useState(false)
   const [copied, setCopied] = useState(false)
   const diff = useMemo(
-    () => (compare && beforeVersion?.recipe && version?.recipe ? diffRecipes(beforeVersion.recipe, version.recipe) : null),
+    () =>
+      compare && beforeVersion?.recipe && version?.recipe
+        ? diffRecipes(beforeVersion.recipe, version.recipe)
+        : null,
     [compare, beforeVersion, version],
   )
   if (!version?.recipe)
@@ -130,12 +132,11 @@ export default function Chat({
   status,
   version,
   provider,
-  prefs,
   changeProvider,
   submit,
   stop,
   busy,
-  pending,
+  run,
   select,
   compare,
   compareWith,
@@ -157,11 +158,10 @@ export default function Chat({
   const versions = project.turns.filter((t) => t.recipe)
   const beforeVersion = compare ? versions.find((t) => t.version === compare.before) : null
   const hasBranch = version && version.version !== versions.at(-1)?.version
-  const activeMeta = prefs?.[provider]
   useLayoutEffect(() => {
     if (tab === 'chat' && log.current) log.current.scrollTop = log.current.scrollHeight
     else if (log.current) log.current.scrollTop = 0
-  }, [project.id, project.turns.length, tab, pending, error])
+  }, [project.id, project.turns.length, tab, run?.id, error])
   useLayoutEffect(() => {
     const el = inputRef.current
     if (el) {
@@ -189,7 +189,7 @@ export default function Chat({
           <Braces />
           Recipe
         </button>
-        <IconButton title="Agent settings" disabled={busy} onClick={() => openModal('settings')}>
+        <IconButton title="Agent settings" onClick={() => openModal('settings')}>
           <Settings2 />
         </IconButton>
       </div>
@@ -197,13 +197,11 @@ export default function Chat({
         ref={log}
         className="transcript"
         role={tab === 'chat' ? 'log' : 'region'}
-        aria-label={
-          tab === 'chat' ? 'Conversation' : tab === 'versions' ? 'Version history' : 'CAD recipe'
-        }
+        aria-label={tab === 'chat' ? 'Conversation' : tab === 'versions' ? 'Version history' : 'CAD recipe'}
       >
         {tab === 'chat' ? (
           <>
-            {!project.turns.length && !pending && (
+            {!project.turns.length && !run && (
               <div className="chatEmpty">
                 <img src="./ghost.svg" width="33" alt="" />
                 <h2>What are we making?</h2>
@@ -221,29 +219,24 @@ export default function Chat({
                 <div className="agentLine">
                   <AgentIcon id={t.provider} size={20} />
                   <strong>{agents[t.provider].name}</strong>
-                  {(t.model || t.effort) && (
-                    <small>{[t.model, t.effort].filter(Boolean).join(' · ')}</small>
-                  )}
+                  {(t.model || t.effort) && <small>{[t.model, t.effort].filter(Boolean).join(' · ')}</small>}
                   {project.example && t.version && t.version <= 2 ? <small>Example</small> : null}
                 </div>
                 <div className="reply">{t.response}</div>
                 {t.recipe && <Attachment {...{ project, t, select }} part={getPart(t)} disabled={busy} />}
               </article>
             ))}
-            {pending && (
+            {run && (
               <article className="pending">
-                <div className="request">{pending.query}</div>
+                <div className="request">{run.query}</div>
                 <div className="agentLine">
-                  <AgentIcon id={provider} />
-                  <strong>{agents[provider].name}</strong>
-                  {(activeMeta?.model || activeMeta?.effort) && (
-                    <small>{[activeMeta.model, activeMeta.effort].filter(Boolean).join(' · ')}</small>
+                  <AgentIcon id={run.provider} size={20} />
+                  <strong>{agents[run.provider].name}</strong>
+                  {(run.meta.model || run.meta.effort) && (
+                    <small>{[run.meta.model, run.meta.effort].filter(Boolean).join(' · ')}</small>
                   )}
                 </div>
-                <div className="generating">
-                  <LoaderCircle size={15} className="spin" />
-                  {pending.label}
-                </div>
+                <RunStatus run={run} />
               </article>
             )}
           </>
@@ -334,7 +327,6 @@ export default function Chat({
               align="above"
               hideChevron
               trigger={<Plus size={19} />}
-              disabled={busy}
             >
               <Item icon={<Boxes size={16} />} onClick={() => openModal('examples')}>
                 Example parts
@@ -347,7 +339,6 @@ export default function Chat({
               label="Choose agent"
               buttonClass="agentSelect"
               align="above agentList"
-              disabled={busy}
               trigger={
                 <>
                   <AgentIcon id={provider} size={17} />
@@ -372,7 +363,7 @@ export default function Chat({
                 Agent settings
               </Item>
             </Menu>
-            {pending ? (
+            {run ? (
               <button
                 type="button"
                 className="send"

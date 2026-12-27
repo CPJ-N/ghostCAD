@@ -16,11 +16,18 @@ const result = {
 const request = { prompt: 'Make a block' }
 const codexReady = { code: 0, stderr: 'Logged in using ChatGPT', stdout: '' }
 const claudeReady = { code: 0, stdout: JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' }) }
+const claudeDone = (text) =>
+  JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text })
+const claudeDelta = (text) =>
+  JSON.stringify({
+    type: 'stream_event',
+    event: { type: 'content_block_delta', delta: { type: 'text_delta', text } },
+  })
 
 test('the provider adapters check login, send the design via stdin and remove temporary files', async () => {
   for (const id of ['codex', 'claude', 'copilot']) {
     let temp
-    const run = async (cmd, args, { input, cwd }) => {
+    const run = async (cmd, args, { input, cwd, onLine }) => {
       assert.equal(cmd, id)
       if (!input) return id === 'codex' ? codexReady : claudeReady
       temp = cwd
@@ -30,18 +37,21 @@ test('the provider adapters check login, send the design via stdin and remove te
         assert(args.includes('read-only'))
         assert(args.includes('--ephemeral'))
         await writeFile(args[args.indexOf('-o') + 1], JSON.stringify(result))
-        return { code: 0, stdout: 'diagnostics' }
+        return { code: 0 }
       }
       if (id === 'copilot') {
         assert(args.includes('--silent'))
         assert(args.includes('--disable-builtin-mcps'))
-        return { code: 0, stdout: JSON.stringify(result) }
+        JSON.stringify(result, null, 2).split('\n').forEach(onLine)
+        return { code: 0 }
       }
       assert(args.includes('--no-session-persistence'))
       assert.equal(args[args.indexOf('--tools') + 1], '')
-      return { code: 0, stdout: '```json\n' + JSON.stringify(result) + '\n```' }
+      assert.equal(args[args.indexOf('--setting-sources') + 1], '')
+      onLine(claudeDone('```json\n' + JSON.stringify(result) + '\n```'))
+      return { code: 0 }
     }
-    assert.deepEqual(await generate({ ...request, provider: id }, null, run), result)
+    assert.deepEqual(await generate({ ...request, provider: id }, { run }), result)
     await assert.rejects(stat(temp), { code: 'ENOENT' })
   }
 })
@@ -69,16 +79,120 @@ test('no API key fallback when a subscription is unavailable', async () => {
     'missing',
   )
   await assert.rejects(
-    generate({ ...request, provider: 'claude' }, null, async () => ({ code: 1, stdout: '{}' })),
+    generate({ ...request, provider: 'claude' }, { run: async () => ({ code: 1, stdout: '{}' }) }),
     /subscription/,
   )
-  await assert.rejects(generate({ ...request, provider: 'other' }, null), /Choose/)
+  await assert.rejects(generate({ ...request, provider: 'other' }), /Choose/)
   await assert.rejects(
-    generate({ ...request, provider: 'codex' }, null, async (cmd, args, o) =>
-      o.input ? { code: 1, stderr: 'usage limit' } : codexReady,
+    generate(
+      { ...request, provider: 'codex' },
+      { run: async (cmd, args, o) => (o.input ? { code: 1, stderr: 'usage limit' } : codexReady) },
     ),
     /usage limit/,
   )
+})
+
+test('Claude Code progress moves from thinking to the named part and its operation count', async () => {
+  const seen = []
+  const run = async (cmd, args, { input, onLine }) => {
+    if (!input) return claudeReady
+    assert(args.includes('stream-json') && args.includes('--include-partial-messages'))
+    onLine(JSON.stringify({ type: 'system', subtype: 'init' }))
+    onLine('not json')
+    onLine(
+      JSON.stringify({
+        type: 'stream_event',
+        event: { type: 'content_block_start', content_block: { type: 'thinking' } },
+      }),
+    )
+    onLine(claudeDelta('{"title":"Wall \\"L\\" brac'))
+    onLine(claudeDelta('ket","summary":"S","recipe":[{"type":"box","size":[3,2,1]}'))
+    onLine(claudeDelta(',{"type":"cylinder"'))
+    onLine(claudeDone(JSON.stringify(result)))
+    return { code: 0 }
+  }
+  const options = { run, onProgress: (p) => seen.push(p) }
+  assert.deepEqual(await generate({ ...request, provider: 'claude' }, options), result)
+  assert.deepEqual(seen, [
+    { phase: 'thinking' },
+    { phase: 'writing' },
+    { phase: 'writing', title: 'Wall "L" bracket', operations: 1 },
+    { phase: 'writing', title: 'Wall "L" bracket', operations: 2 },
+  ])
+})
+
+test('Codex progress comes from its turn events', async () => {
+  const seen = []
+  const run = async (cmd, args, { input, onLine }) => {
+    if (!input) return codexReady
+    assert(args.includes('--json'))
+    onLine('{"type":"thread.started","thread_id":"1"}')
+    onLine('{"type":"turn.started"}')
+    onLine(
+      JSON.stringify({
+        type: 'item.completed',
+        item: { type: 'agent_message', text: JSON.stringify(result) },
+      }),
+    )
+    await writeFile(args[args.indexOf('-o') + 1], JSON.stringify(result))
+    return { code: 0 }
+  }
+  await generate({ ...request, provider: 'codex' }, { run, onProgress: (p) => seen.push(p) })
+  assert.deepEqual(seen, [{ phase: 'thinking' }, { phase: 'writing', title: 'Block', operations: 1 }])
+})
+
+test('a failed run reports the reason the CLI gave', async () => {
+  const failing =
+    (ready, lines) =>
+    async (cmd, args, { input, onLine }) => {
+      if (!input) return ready
+      lines.forEach((line) => onLine(JSON.stringify(line)))
+      return { code: 1, stderr: '' }
+    }
+  await assert.rejects(
+    generate(
+      { ...request, provider: 'codex' },
+      {
+        run: failing(codexReady, [
+          { type: 'error', message: 'The model is not supported.' },
+          { type: 'turn.failed', error: { message: 'The model is not supported.' } },
+        ]),
+      },
+    ),
+    { message: 'Codex: The model is not supported.' },
+  )
+  // Claude Code sends a rate_limit_event with every request, including healthy ones.
+  const usage = { type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } }
+  const ended = (text) => ({ type: 'result', subtype: 'success', is_error: true, result: text })
+  await assert.rejects(
+    generate(
+      { ...request, provider: 'claude' },
+      { run: failing(claudeReady, [usage, ended('No such model')]) },
+    ),
+    { message: 'Claude Code: No such model' },
+  )
+  await assert.rejects(
+    generate(
+      { ...request, provider: 'claude' },
+      { run: failing(claudeReady, [usage, ended("You've hit your session limit")]) },
+    ),
+    /usage limit. Try another/,
+  )
+  const quiet = async (cmd, args, { input, onLine }) => {
+    if (!input) return claudeReady
+    onLine(JSON.stringify(ended('Overloaded')))
+    return { code: 0 }
+  }
+  await assert.rejects(generate({ ...request, provider: 'claude' }, { run: quiet }), {
+    message: 'Claude Code: Overloaded',
+  })
+})
+
+test('process output is delivered as whole lines while the agent is still running', async () => {
+  const lines = []
+  const script = "process.stdout.write('one\\ntw'); setTimeout(() => process.stdout.write('o\\nthree'), 60)"
+  await invoke(process.execPath, ['-e', script], { onLine: (line) => lines.push(line) })
+  assert.deepEqual(lines, ['one', 'two', 'three'])
 })
 
 test('real child process pipe, timeout and cancellation', async () => {
@@ -95,8 +209,11 @@ test('local bridge rejects foreign origins, unexpected hosts and oversized reque
   let calls = 0
   const handler = createHandler(3210, {
     listProviders: async () => ({ codex: 'ready' }),
-    generate: async () => {
+    generate: async (data, { onProgress }) => {
       calls++
+      if (data.prompt === 'quiet failure') throw new Error('No login.')
+      onProgress({ phase: 'thinking' })
+      if (data.prompt === 'late failure') throw new Error('Stopped early.')
       return result
     },
   })
@@ -122,8 +239,13 @@ test('local bridge rejects foreign origins, unexpected hosts and oversized reque
       writeHead(code) {
         this.status = code
       },
+      chunks: '',
+      write(data) {
+        this.chunks += data
+      },
       end(data) {
-        this.data = JSON.parse(data)
+        this.lines = (this.chunks + data).trim().split('\n').map(JSON.parse)
+        this.data = this.lines.at(-1)
       },
     })
     await handler(req, res)
@@ -141,8 +263,15 @@ test('local bridge rejects foreign origins, unexpected hosts and oversized reque
   assert.equal((await post({}, '{')).status, 400)
   assert.equal((await post({}, '', 'GET', '/../package.json')).status, 404)
   assert.equal(calls, 0)
-  assert.deepEqual((await post()).data, result)
+  const ok = await post()
+  assert.equal(ok.status, 200)
+  assert.deepEqual(ok.lines, [{ progress: { phase: 'thinking' } }, { reply: result }])
   assert.equal(calls, 1)
+  const early = await post({}, JSON.stringify({ prompt: 'quiet failure' }))
+  assert.equal(early.status, 400)
+  assert.deepEqual(early.lines, [{ error: 'No login.' }])
+  const late = await post({}, JSON.stringify({ prompt: 'late failure' }))
+  assert.deepEqual(late.lines, [{ progress: { phase: 'thinking' } }, { error: 'Stopped early.' }])
   assert.deepEqual((await post({}, '', 'GET', '/api/providers')).data, { codex: 'ready' })
 })
 
@@ -192,31 +321,29 @@ test('offline templates build dimensioned recipes and apply scaling without muta
 
 test('optional model and effort flags are validated and forwarded only when set', async () => {
   const seen = []
-  const run = async (cmd, args, { input }) => {
+  const run = async (cmd, args, { input, onLine }) => {
     if (!input) return cmd === 'codex' ? codexReady : claudeReady
     seen.push({ cmd, args })
-    if (cmd === 'codex') {
-      await writeFile(args[args.indexOf('-o') + 1], JSON.stringify(result))
-      return { code: 0, stdout: '' }
-    }
-    return { code: 0, stdout: JSON.stringify(result) }
+    if (cmd === 'codex') await writeFile(args[args.indexOf('-o') + 1], JSON.stringify(result))
+    else onLine(claudeDone(JSON.stringify(result)))
+    return { code: 0 }
   }
-  await generate({ ...request, provider: 'codex', model: 'o4-mini', effort: 'high' }, null, run)
-  await generate({ ...request, provider: 'claude', model: 'sonnet', effort: 'max' }, null, run)
+  await generate({ ...request, provider: 'codex', model: 'o4-mini', effort: 'high' }, { run })
+  await generate({ ...request, provider: 'claude', model: 'sonnet', effort: 'max' }, { run })
   assert.equal(seen[0].args[seen[0].args.indexOf('-m') + 1], 'o4-mini')
   assert(seen[0].args.includes('model_reasoning_effort="high"'))
   assert.equal(seen[1].args[seen[1].args.indexOf('--model') + 1], 'sonnet')
   assert.equal(seen[1].args[seen[1].args.indexOf('--effort') + 1], 'max')
   await assert.rejects(
-    generate({ ...request, provider: 'codex', model: 'bad;rm -rf /' }, null, run),
+    generate({ ...request, provider: 'codex', model: 'bad;rm -rf /' }, { run }),
     /Invalid model/,
   )
   await assert.rejects(
-    generate({ ...request, provider: 'claude', effort: 'extreme' }, null, run),
+    generate({ ...request, provider: 'claude', effort: 'extreme' }, { run }),
     /Invalid reasoning effort/,
   )
   await assert.rejects(
-    generate({ ...request, provider: 'codex', effort: 'max' }, null, run),
+    generate({ ...request, provider: 'codex', effort: 'max' }, { run }),
     /Invalid reasoning effort/,
   )
 })

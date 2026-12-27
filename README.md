@@ -29,7 +29,13 @@ Install only the CLIs you want. Use the vendor’s sign-in flow in your terminal
 | [Claude Code](https://code.claude.com/docs/en/cli-reference) | `npm install -g @anthropic-ai/claude-code` | `claude auth login` with your Claude account |
 | [GitHub Copilot](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) | `npm install -g @github/copilot` | `copilot login` |
 
-Use current CLI releases. The CLI must be on the server’s PATH. Each provider controls access, quotas, usage charges and organizational settings. Verify the active plan in your CLI. GhostCAD does not sell AI usage. Codex and Claude Code must report a subscription-style login. Copilot reports installation here and checks account access when you run it. The CLI uses its default model.
+Use current CLI releases. The CLI must be on the server’s PATH. Each provider controls access, quotas, usage charges and organizational settings. Verify the active plan in your CLI. GhostCAD does not sell AI usage. Codex and Claude Code must report a subscription-style login. Copilot reports installation here and checks account access when you run it.
+
+Set a **Model** and **Effort** for Codex or Claude Code in **Agent settings**. Leave them empty for the CLI’s default. GhostCAD runs both CLIs without your personal configuration, so custom instructions, hooks, plugins and default effort from your coding setup do not apply to parts or use up your plan.
+
+### Run several agents at once
+
+Each project has its own agent. Send a request, start or open another project, and send one there. Up to four can work at the same time, with the same agent or different ones. **Projects** shows what each is doing, and a message appears when a part is ready elsewhere. Drafts stay with their project. Keep the page open while agents work, because reloading it stops them.
 
 **Other AI chat** works with a chat service you already have open. Send your request, copy the prepared prompt to that service, then paste its JSON response into GhostCAD. You can review the design data before copying it.
 
@@ -42,7 +48,7 @@ Use current CLI releases. The CLI must be on the server’s PATH. Each provider 
 3. In **Versions**, compare the two solids by dragging the divider. Select either version to branch from it. The later history remains available.
 4. Open **Export**. STEP contains the solid, STL contains binary triangles in millimeter coordinates, and PNG captures the viewport. A GhostCAD project JSON file contains all versions and their messages. Import it from **Projects**.
 
-If a solid fails validation, the previous revision stays active. For a failed CLI-generated build, **Ask … to fix** sends the failed recipe and diagnostic with your request. This uses another agent turn. The stop button cancels the local request. It cannot undo provider usage already incurred.
+If a solid fails validation, the previous revision stays active. For a failed CLI-generated build, **Ask … to fix** sends the failed recipe and diagnostic with your request. This uses another agent turn. The stop button cancels the request in the open project. A request also ends after ten minutes. It cannot undo provider usage already incurred.
 
 | Inspect | Control |
 | --- | --- |
@@ -54,6 +60,8 @@ If a solid fails validation, the previous revision stays active. For a failed CL
 | Measure | Select the ruler and pick two visible points |
 | Properties | Click the dimensions below the scene |
 | Compare revisions | Select **Versions** and **Compare** on another revision |
+| Cross-section | Select the slice tool, then an axis and a position |
+| CAD operations | Open **Recipe** for the steps or JSON. During a comparison it marks what changed |
 | Full viewport | Use the expand control or hide the chat panel |
 
 Color and display style are preview settings. Point measurements use the displayed mesh and are approximate. The kernel checks for a valid, connected solid. That check does not establish that dimensions match your intent, parts fit together, or a design is ready for manufacturing.

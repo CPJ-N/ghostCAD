@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, X, Bot, Boxes, ClipboardPaste } from 'lucide-react'
+import { Check, ChevronDown, X, Bot, Boxes, ClipboardPaste, LoaderCircle } from 'lucide-react'
+import { elapsed, runLabel } from './model.mjs'
 
 export function IconButton({ title, children, active, className = '', ...props }) {
   return (
@@ -108,6 +109,21 @@ export function Dialog({ title, children, onClose, className = '' }) {
         {children}
       </div>
     </dialog>
+  )
+}
+
+export function RunStatus({ run }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [])
+  return (
+    <span className="generating">
+      <LoaderCircle size={15} className="spin" />
+      <span className="runLabel">{runLabel(run)}</span>
+      <time>{elapsed(Math.max(0, now - run.started))}</time>
+    </span>
   )
 }
 
