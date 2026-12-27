@@ -1,0 +1,63 @@
+# Runs on every system that GhostCAD supports. Agent CLIs are stand-ins, so this
+# never uses an account.
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Node.js version that GhostCAD supports.
+          - { system: ubuntu-latest, node: 22.13.0 }
+          - { system: macos-latest, node: 24 }
+          - { system: macos-15-intel, node: 24 }
+          - { system: windows-latest, node: 24 }
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      TEST_TIMEOUT: 60000
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run test:bundle
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+        if: ${{ !cancelled() }}
+      # Ubuntu only lets an installed app use the sandbox of Chromium.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run test:desktop
+        if: ${{ !cancelled() }}
+      # The app as people install it.
+      - run: npm run package
+        if: ${{ !cancelled() }}
+      - run: |
+          case "$RUNNER_OS" in
+            Linux) xvfb-run -a node test/desktop-app.mjs release/linux-unpacked/ghostcad ;;
+            macOS) node test/desktop-app.mjs release/mac*/GhostCAD.app/Contents/MacOS/GhostCAD ;;
+            Windows) node test/desktop-app.mjs release/win-unpacked/GhostCAD.exe ;;
+          esac
+        if: ${{ !cancelled() }}
+      - run: ls -lh release
+        if: ${{ !cancelled() }}
