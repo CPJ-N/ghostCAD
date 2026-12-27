@@ -82,6 +82,7 @@ export function buildPart(recipe, onJoin) {
   validateRecipe(recipe)
   let solid
   for (const [i, op] of recipe.entries()) {
+    if (op.off) continue
     try {
       if (op.type === 'fillet' || op.type === 'chamfer') {
         solid = solid[op.type](op.radius, (edges) => {

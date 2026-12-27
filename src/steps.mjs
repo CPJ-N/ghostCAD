@@ -1,0 +1,264 @@
+// Changes that someone makes to the steps of a part by hand. Every function
+// returns new steps, so the version they came from stays as it is.
+//
+// An edit is a list of { op, from }, where from is the place of the step in the
+// original recipe. It survives moving and deleting others.
+import { stepName } from '../cad/recipe.mjs'
+
+export const startEdit = (recipe) => recipe.map((op, from) => ({ op, from }))
+
+const read = (op, path) => path.reduce((value, key) => value?.[key], op)
+// path is where the value is in the step. A diameter is twice what is stored.
+// empty is the value that means there is none.
+const number = (label, path, more = {}) => ({ label, path, unit: ' mm', ...more })
+const diameter = (label, path) => number(label, path, { factor: 2, min: 0.02 })
+const length = (label, path) => number(label, path, { min: 0.01 })
+const optional = (label, path) => number(label, path, { min: 0, empty: 0 })
+const xyz = (label, path, more) =>
+  ['X', 'Y', 'Z'].map((axis, i) => number(label + ' ' + axis, [...path, i], more))
+
+function shapeFields(op) {
+  switch (op.type) {
+    case 'box':
+    case 'slot':
+      return [
+        ...['Width', 'Depth', 'Height'].map((label, i) => length(label, ['size', i])),
+        ...(op.type === 'box' ? [optional('Corner radius', ['corner'])] : []),
+      ]
+    case 'cylinder':
+      return [diameter('Diameter', ['radius']), length('Height', ['height'])]
+    case 'sphere':
+      return [diameter('Diameter', ['radius'])]
+    case 'profile':
+      return [length('Thickness', ['height'])]
+    case 'fillet':
+    case 'chamfer':
+      return [
+        length(op.type === 'fillet' ? 'Radius' : 'Width', ['radius']),
+        {
+          label: 'Edges',
+          path: ['direction'],
+          empty: '',
+          options: [['', 'All directions'], ...['X', 'Y', 'Z'].map((axis) => [axis, 'Along ' + axis])],
+        },
+        {
+          label: 'In plane',
+          path: ['plane'],
+          empty: '',
+          options: [['', 'Any'], ...['XY', 'XZ', 'YZ'].map((plane) => [plane, plane])],
+        },
+        ...(op.plane ? [number('Plane offset', ['offset'])] : []),
+      ]
+    default:
+      return []
+  }
+}
+
+const pointFields = (op) =>
+  (op.points ?? []).flatMap((point, i) =>
+    point.map((_, k) =>
+      number(
+        'Point ' +
+          (i + 1) +
+          ' ' +
+          (op.type === 'revolve' ? ['radius', 'Z', 'via radius', 'via Z'] : ['X', 'Y', 'via X', 'via Y'])[k],
+        ['points', i, k],
+      ),
+    ),
+  )
+
+const sectionFields = (op) =>
+  (op.sections ?? []).flatMap((section, i) => {
+    const name = 'Section ' + (i + 1) + ' '
+    const at = (...path) => ['sections', i, ...path]
+    return [
+      number(name + 'Z', at('z')),
+      ...(section.size
+        ? [
+            length(name + 'width', at('size', 0)),
+            length(name + 'depth', at('size', 1)),
+            optional(name + 'corner', at('corner')),
+          ]
+        : [diameter(name + 'diameter', at('radius'))]),
+      number(name + 'center X', at('center', 0), { empty: 0 }),
+      number(name + 'center Y', at('center', 1), { empty: 0 }),
+    ]
+  })
+
+function patternFields({ repeat }) {
+  if (!repeat) return []
+  const copies = { label: 'Copies', path: ['repeat', 'count'], unit: '', min: 1, max: 64, whole: true }
+  if (repeat.step) return [copies, ...xyz('Step', ['repeat', 'step'])]
+  return [
+    copies,
+    {
+      label: 'Around',
+      path: ['repeat', 'axis'],
+      options: ['X', 'Y', 'Z'].map((axis) => [axis, axis + ' axis']),
+    },
+    // Without an angle, the copies share a full turn.
+    { label: 'Angle between', path: ['repeat', 'angle'], unit: '°', standard: 360 / repeat.count },
+    ...xyz('Center', ['repeat', 'center'], { empty: 0 }),
+  ]
+}
+
+// The values of a step that people can change, in groups with a heading.
+export function stepFields(op) {
+  const finish = op.type === 'fillet' || op.type === 'chamfer'
+  const groups = [
+    ['Size', shapeFields(op)],
+    ['Points', pointFields(op)],
+    ['Sections', sectionFields(op)],
+    ...(finish
+      ? []
+      : [
+          ['Position', xyz('Position', ['at'], { empty: 0 })],
+          ['Rotation', xyz('Rotation', ['rotate'], { empty: 0, unit: '°' })],
+          ['Pattern', patternFields(op)],
+          ['Edges', [optional('Bevel', ['bevel']), optional('Round', ['round'])]],
+          [
+            'Material',
+            [
+              {
+                label: 'Material',
+                path: ['cut'],
+                options: [
+                  ['add', 'Adds material'],
+                  ['cut', 'Removes material'],
+                ],
+              },
+            ],
+          ],
+        ]),
+  ]
+  return groups
+    .filter(([, fields]) => fields.length)
+    .map(([label, fields]) => ({ label, fields: fields.map((f) => ({ ...f, value: valueOf(op, f) })) }))
+}
+
+function valueOf(op, { path, factor = 1, empty, standard }) {
+  const value = read(op, path)
+  if (path[0] === 'cut') return value ? 'cut' : 'add'
+  if (value === undefined) return empty ?? standard
+  // 2 × 0.1 must not show as 0.30000000000000004.
+  return typeof value === 'number' ? Number((value * factor).toPrecision(12)) : value
+}
+
+function change(op, { path, factor = 1, empty }, value) {
+  const next = structuredClone(op)
+  const [key, ...rest] = path
+  if (key === 'name') {
+    delete next.label
+    if (value.trim()) next.name = value.trim().slice(0, 100)
+    else delete next.name
+    return next
+  }
+  if (key === 'off' || key === 'cut') {
+    if (value === true || value === 'cut') next[key] = true
+    else delete next[key]
+    return next
+  }
+  if (key === 'repeat' && rest[0] === 'count' && value < 2) {
+    delete next.repeat
+    return next
+  }
+  // The place, the turn and the centers can be left out while they are zero.
+  let target = next
+  for (const [i, part] of path.slice(0, -1).entries()) {
+    const blank = part === 'center' && path[0] === 'sections' ? [0, 0] : [0, 0, 0]
+    target[part] ??= typeof path[i + 1] === 'number' ? blank : {}
+    target = target[part]
+  }
+  target[path.at(-1)] = typeof value === 'number' ? value / factor : value
+  if (empty !== undefined) {
+    const list = Array.isArray(target)
+    if (list ? target.every((v) => v === empty) : value === empty) {
+      const place = list ? path.slice(0, -1) : path
+      delete read(next, place.slice(0, -1))[place.at(-1)]
+    }
+  }
+  if (key === 'bevel' && value) delete next.round
+  if (key === 'round' && value) delete next.bevel
+  if (key === 'plane') {
+    if (value) next.offset ??= 0
+    else delete next.offset
+  }
+  return next
+}
+
+// Steps that only differ in where they are and what they are called, such as
+// the holes of a bolt circle.
+const own = new Set(['name', 'label', 'at', 'off'])
+const shape = (op) =>
+  JSON.stringify(
+    Object.entries(op)
+      .filter(([key]) => !own.has(key))
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
+  )
+export function identical(items, index) {
+  const wanted = shape(items[index].op)
+  return items.flatMap(({ op }, i) => (i !== index && shape(op) === wanted ? [i] : []))
+}
+
+export function editStep(items, index, field, value, together = false) {
+  const others = together && !own.has(field.path[0]) ? identical(items, index) : []
+  return items.map((item, i) =>
+    i === index || others.includes(i) ? { ...item, op: change(item.op, field, value) } : item,
+  )
+}
+
+export const removeStep = (items, index) => items.filter((_, i) => i !== index)
+
+export function moveStep(items, index, by) {
+  const to = index + by
+  if (to < 0 || to >= items.length) return items
+  const next = items.filter((_, i) => i !== index)
+  next.splice(to, 0, items[index])
+  return next
+}
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+export const stepChanged = (recipe, { op, from }) => !same(recipe[from], op)
+export const isEdited = (recipe, items) =>
+  items.length !== recipe.length || items.some((item, i) => item.from !== i || stepChanged(recipe, item))
+
+const list = (names) =>
+  names.length < 3 ? names.join(' and ') : names[0] + ', ' + names[1] + ' and ' + (names.length - 2) + ' more'
+
+// What was changed, in words. This is the message of the new version, which
+// people see in the chat and agents get as part of the history.
+export function describeEdits(recipe, items) {
+  const changes = new Map()
+  const note = (text, name) => changes.set(text, [...(changes.get(text) ?? []), name])
+  const lines = []
+  for (const { op, from } of items) {
+    const before = recipe[from]
+    const name = stepName(before)
+    if (!!op.off !== !!before.off) note(op.off ? 'Turned off' : 'Turned on', name)
+    if (stepName(op) !== name && op.cut === before.cut) lines.push('Renamed ' + name + ' to ' + stepName(op))
+    const all = (step) => stepFields(step).flatMap((group) => group.fields)
+    const old = new Map(all(before).map((f) => [f.label, f]))
+    const say = (f, value) =>
+      f?.options
+        ? (f.options.find(([id]) => id === value)?.[1] ?? value).toLowerCase()
+        : value === 0 && f?.min === 0
+          ? 'none'
+          : String(Number(value.toFixed(3)))
+    for (const f of all(op)) {
+      const was = old.get(f.label)
+      if (!was || was.value === f.value || same(read(before, f.path), read(op, f.path))) continue
+      const unit = f.options || say(f, f.value) === 'none' ? '' : f.unit
+      const label = f.label.charAt(0).toLowerCase() + f.label.slice(1)
+      note(': ' + label + ' ' + say(was, was.value) + ' → ' + say(f, f.value) + unit, stepName(op))
+    }
+    if (before.repeat && !op.repeat) note(': no longer repeated', stepName(op))
+  }
+  const kept = new Set(items.map((item) => item.from))
+  recipe.forEach((op, i) => kept.has(i) || note('Deleted', stepName(op)))
+  for (const [text, names] of changes) {
+    lines.push(text.startsWith(':') ? list(names) + text : text + ' ' + list(names))
+  }
+  if (items.some((item, i) => i && item.from < items[i - 1].from))
+    lines.push('Changed the order of the steps')
+  return lines
+}

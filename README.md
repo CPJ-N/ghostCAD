@@ -2,7 +2,7 @@
 
 Design a mechanical part in a conversation. Ask one agent for a first pass, switch to another for a revision, then inspect the result in 3D and export a STEP solid or an STL mesh. GhostCAD is an open-source local app with no GhostCAD account, token store or paid plan.
 
-The workflow is inspired by [T3 Code](https://github.com/pingdotgg/t3code). The agent specifies the geometry. GhostCAD builds and checks it with [Replicad](https://replicad.xyz/) and OpenCascade. The viewport is for inspection. All changes to the part start in chat.
+The workflow is inspired by [T3 Code](https://github.com/pingdotgg/t3code). The agent specifies the geometry. GhostCAD builds and checks it with [Replicad](https://replicad.xyz/) and OpenCascade. Every part is a readable list of steps. Describe a change in chat, or change a step yourself.
 
 GhostCAD is an independent project. It is not affiliated with, endorsed by or sponsored by the makers of the agents it can run.
 
@@ -67,6 +67,16 @@ Each project remembers its agent, model and thinking level. Send a request, star
 
 Keep the page open while agents work. Reloading stops active requests. When local storage is available, GhostCAD recovers your draft and any interrupted request separately. Review the prompt and choose **Retry** to send it again from the version it was written for. A request stays listed until you retry or dismiss it, even if you open another version or send something else. Reopening the app never resubmits work on its own.
 
+### Edit the steps yourself
+
+Open **Recipe** to see how a part is made: a list of named steps, such as a base plate, a rib or a bolt hole. Click a step to see its values and its outline on the part.
+
+- Change a size, position, rotation, pattern or edge finish. **Also change … identical steps** gives the same change to every matching hole.
+- Rename a step, turn it off, move it or delete it. A step that is off is left out of the part and stays in the list.
+- **Apply changes** rebuilds the part and saves it as a new version. This runs on your computer and uses no AI. The version you started from stays as it was. If a change does not work, GhostCAD says why and keeps your edit.
+
+The next request sends the agent your edited steps and what you changed. Changes that you have not applied are lost when you close GhostCAD.
+
 ### Compare two models on the same request
 
 1. Open **Versions** and click **Try another model** on any completed part. You can try this on the example motor mount.
@@ -100,7 +110,7 @@ If a solid fails validation, the previous revision stays active. For a failed CL
 | Cross-section | Select the slice tool, then an axis and a position |
 | Exploded view | Select the explode tool, then drag the slider to move the pieces apart |
 | X-ray | Choose **X-ray** in the display style menu |
-| CAD operations | Open **Recipe** for the steps or JSON. During a comparison it marks what changed |
+| Steps | Open **Recipe** for the steps or JSON. During a comparison it marks what changed |
 | Full viewport | Use the expand control or hide the chat panel |
 
 An exploded view separates the bodies that a part was joined from, such as a base, an upright and its ribs. A part made of one body, like a plate with holes, has nothing to separate. The exported solid is not affected.

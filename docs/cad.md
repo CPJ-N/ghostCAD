@@ -36,6 +36,8 @@ Millimeters, degrees, Z up. The first feature creates the body. Subsequent featu
 
 A profile starts at an XY pair. A subsequent point `[x,y]` ends a line. A point `[endX,endY,viaX,viaY]` ends a circular arc passing through the via point. Omit the closing duplicate point.
 
+Give every feature a short `name`, such as `"Left rib"`. People see it in the list of steps, which they can edit by hand. A feature with `"off": true` is checked but left out of the part.
+
 A primitive may have a `round` or `bevel` before joining. Apply `rotate: [rx,ry,rz]` about the origin in X, Y, Z order, followed by `at: [x,y,z]`. A pattern repeats the placed feature, including its orientation. A linear pattern has `repeat: {count, step: [dx,dy,dz]}`. A polar pattern has `repeat: {count, axis, center, angle}`, where center defaults to the origin and angle defaults to 360/count. Count includes the original.
 
 Limits include 100 operations after expanding patterns, 64 instances per pattern, 600 profile vertices in total, 180 per outline, coordinate magnitudes up to 10,000, and lengths of at least 0.01. The worker has a 45-second time limit per build. Invalid or disconnected geometry is rejected before publishing a new revision.

@@ -18,7 +18,7 @@
     "start": "node server/index.mjs",
     "package": "npm run build && electron-builder --publish never",
     "test": "node --test test/*.test.mjs",
-    "test:browser": "npm run build && node test/browser.mjs && node test/browser-parallel.mjs && node test/browser-models.mjs && node test/browser-views.mjs && node test/browser-limits.mjs && node test/browser-alternatives.mjs && node test/browser-switching.mjs",
+    "test:browser": "npm run build && node test/browser.mjs && node test/browser-parallel.mjs && node test/browser-models.mjs && node test/browser-views.mjs && node test/browser-limits.mjs && node test/browser-alternatives.mjs && node test/browser-switching.mjs && node test/browser-steps.mjs",
     "test:bundle": "npm run build && node test/packaged.mjs",
     "test:desktop": "npm run build && node test/desktop-app.mjs"
   },

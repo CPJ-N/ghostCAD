@@ -46,6 +46,8 @@ export const agents = {
   },
   paste: { name: 'Other AI chat', description: 'Copy prompt and paste JSON' },
   local: { name: 'Local templates', description: 'Offline · four part families' },
+  // A version that someone made by changing steps. It cannot be sent a request.
+  manual: { name: 'Edited by hand' },
 }
 
 // The agents that run as a CLI on this computer.
@@ -508,6 +510,8 @@ export function templateReply(text, current) {
       recipe[2]?.type === 'cylinder' &&
       recipe[3]?.cut &&
       recipe[4]?.cut &&
+      // Someone may have moved the steps.
+      (!recipe[3].name || recipe[3].name === 'Center bore') &&
       recipe[3].radius &&
       recipe[4].radius
     ) {

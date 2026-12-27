@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, X, Boxes, ClipboardPaste, LoaderCircle } from 'lucide-react'
+import { Check, ChevronDown, X, Boxes, ClipboardPaste, LoaderCircle, PencilRuler } from 'lucide-react'
 import { elapsed, runLabel } from './model.mjs'
 
 export function IconButton({ title, children, active, className = '', ...props }) {
@@ -150,5 +150,6 @@ export function AgentIcon({ id, size = 18 }) {
         aria-hidden="true"
       />
     )
+  if (id === 'manual') return <PencilRuler size={size} />
   return id === 'paste' ? <ClipboardPaste size={size} /> : <Boxes size={size} />
 }

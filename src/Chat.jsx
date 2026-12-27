@@ -1,11 +1,9 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import {
   ArrowRight,
   ArrowUp,
   Braces,
-  Check,
   Columns2,
-  Copy as CopyIcon,
   CheckCircle2,
   FileUp,
   History,
@@ -20,10 +18,10 @@ import {
 } from 'lucide-react'
 import { AgentIcon, IconButton, Menu, Item, RunStatus } from './controls.jsx'
 import { ModelPicker } from './ModelPicker.jsx'
+import { EditBar, StepList } from './Steps.jsx'
 import { agents, filename, nextAgent, usable } from './model.mjs'
 import { limitFor } from './limits.mjs'
 import { repeats } from './session.mjs'
-import { describeOperation, diffRecipes } from '../cad/recipe.mjs'
 import { Thumbnail } from './Viewport.jsx'
 import { Examples } from './Dialogs.jsx'
 
@@ -47,89 +45,6 @@ function Attachment({ project, t, select, part, disabled, compact = false }) {
       </span>
       {selected ? <CheckCircle2 size={17} /> : <span className="badge">v{t.version}</span>}
     </button>
-  )
-}
-
-function RecipeView({ version, compare, beforeVersion }) {
-  const [raw, setRaw] = useState(false)
-  const [copied, setCopied] = useState(false)
-  const diff = useMemo(
-    () =>
-      compare && beforeVersion?.recipe && version?.recipe
-        ? diffRecipes(beforeVersion.recipe, version.recipe)
-        : null,
-    [compare, beforeVersion, version],
-  )
-  if (!version?.recipe)
-    return (
-      <div className="recipeEmpty">
-        <p>Select or build a version to inspect its CAD operations.</p>
-      </div>
-    )
-  const json = JSON.stringify(version.recipe, null, 2)
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(json)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1800)
-    } catch {
-      /* Clipboard may be unavailable. */
-    }
-  }
-  const expanded = version.recipe.reduce((sum, op) => sum + (op.repeat?.count ?? 1), 0)
-  return (
-    <div className="recipeView">
-      <div className="recipeHead">
-        <span>
-          <strong>v{version.version}</strong>
-          <small>
-            {version.recipe.length} ops{expanded !== version.recipe.length ? ' (' + expanded + ' total)' : ''}
-            {diff && ' · +' + diff.added + ' −' + diff.removed + ' vs v' + beforeVersion.version}
-          </small>
-        </span>
-        <div className="recipeActions">
-          <button className={'chip' + (!raw ? ' active' : '')} onClick={() => setRaw(false)}>
-            Steps
-          </button>
-          <button className={'chip' + (raw ? ' active' : '')} onClick={() => setRaw(true)}>
-            <Braces size={13} />
-            JSON
-          </button>
-          <IconButton title={copied ? 'Copied' : 'Copy recipe JSON'} onClick={copy}>
-            {copied ? <Check size={15} /> : <CopyIcon size={15} />}
-          </IconButton>
-        </div>
-      </div>
-      {raw ? (
-        <pre className="recipeJson">{json}</pre>
-      ) : (
-        <ol className="recipeList">
-          {(diff ? diff.items : version.recipe.map((op, i) => ({ status: 'same', op, index: i + 1 }))).map(
-            (item, idx) => {
-              const info = describeOperation(item.op)
-              return (
-                <li key={idx} className={'recipeOp ' + item.status + (info.cut ? ' cut' : '')}>
-                  <span className="opIndex">
-                    {item.status === 'added' ? '+' : item.status === 'removed' ? '−' : item.index}
-                  </span>
-                  <div className="opBody">
-                    <div className="opTitle">
-                      <strong>{info.title}</strong>
-                      {info.cut && <span className="opTag cut">cut</span>}
-                      {info.edge && <span className="opTag">edge</span>}
-                    </div>
-                    <small>
-                      {info.primary}
-                      {info.detail ? ' · ' + info.detail : ''}
-                    </small>
-                  </div>
-                </li>
-              )
-            },
-          )}
-        </ol>
-      )}
-    </div>
   )
 }
 
@@ -234,6 +149,8 @@ export default function Chat({
   chooseExample,
   upload,
   inputRef,
+  steps,
+  edit,
 }) {
   const log = useRef(null)
   const versions = project.turns.filter((t) => t.recipe)
@@ -306,7 +223,7 @@ export default function Chat({
                   {(t.model || t.effort) && <small>{[t.model, t.effort].filter(Boolean).join(' · ')}</small>}
                   {project.example && t.version && t.version <= 2 ? <small>Example</small> : null}
                 </div>
-                <div className="reply">{t.response}</div>
+                {t.provider !== 'manual' && <div className="reply">{t.response}</div>}
                 {t.recipe && <Attachment {...{ project, t, select }} part={getPart(t)} disabled={busy} />}
                 {t.alternative && t.version === project.active && t.recipe && !compare && (
                   <button
@@ -355,9 +272,11 @@ export default function Chat({
                   <p>{t.request}</p>
                   <Attachment {...{ project, t, select }} compact part={getPart(t)} disabled={busy} />
                   <div className="versionActions">
-                    <button className="compareAction" disabled={busy} onClick={() => tryAnother(t)}>
-                      <GitFork size={14} /> Try another model
-                    </button>
+                    {t.provider !== 'manual' && (
+                      <button className="compareAction" disabled={busy} onClick={() => tryAnother(t)}>
+                        <GitFork size={14} /> Try another model
+                      </button>
+                    )}
                     {project.active && project.active !== t.version && (
                       <button
                         className="compareAction"
@@ -373,10 +292,11 @@ export default function Chat({
               ))}
           </div>
         ) : (
-          <RecipeView version={version} compare={compare} beforeVersion={beforeVersion} />
+          <StepList {...steps} version={version} compare={compare} before={beforeVersion} />
         )}
       </div>
       <div className="composerZone">
+        {edit && <EditBar version={version} {...edit} />}
         {notices.map((notice) => (
           <Notice key={notice.id} {...{ notice, text, busy, picker, submit, dismiss }} />
         ))}

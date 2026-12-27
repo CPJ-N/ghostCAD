@@ -19,7 +19,8 @@ export function validateRecipe(recipe) {
   if (!Array.isArray(recipe) || !recipe.length || recipe.length > 100)
     throw new Error('A part needs between 1 and 100 operations.')
   let count = 0,
-    operations = 0
+    operations = 0,
+    body = false
   for (const [i, op] of recipe.entries()) {
     const check = (condition, reason) => {
       if (!condition) throw new Error('Operation ' + (i + 1) + ': ' + reason)
@@ -28,7 +29,7 @@ export function validateRecipe(recipe) {
     const edge = op.type === 'fillet' || op.type === 'chamfer'
     for (const key of Object.keys(op)) {
       check(
-        ['type', 'name', 'label'].includes(key) ||
+        ['type', 'name', 'label', 'off'].includes(key) ||
           fields[op.type].includes(key) ||
           (!edge && common.includes(key)),
         'unsupported field ' + key.slice(0, 40) + ' on ' + op.type,
@@ -41,7 +42,8 @@ export function validateRecipe(recipe) {
       )
     check(!op.bevel || !op.round, 'choose a bevel or round on this feature')
     check(op.cut === undefined || typeof op.cut === 'boolean', 'cut must be a boolean')
-    check(!op.cut || i > 0, 'begin with a solid')
+    check(op.off === undefined || typeof op.off === 'boolean', 'off must be a boolean')
+    check(!op.cut || body || op.off, 'begin with a solid')
     if (op.repeat !== undefined) {
       const r = op.repeat
       check(Number.isInteger(r?.count) && r.count >= 2 && r.count <= 64, 'repeat count must be 2–64')
@@ -104,7 +106,7 @@ export function validateRecipe(recipe) {
       count += op.points.length * (op.repeat?.count ?? 1)
     }
     if (op.type === 'fillet' || op.type === 'chamfer') {
-      check(i && !op.cut, 'edge finish needs an existing body')
+      check((body || op.off) && !op.cut, 'edge finish needs an existing body')
       check(op.offset === undefined || op.plane !== undefined, 'edge offset requires a plane')
       check(
         op.plane === undefined || (['XY', 'XZ', 'YZ'].includes(op.plane) && number(op.offset)),
@@ -114,7 +116,9 @@ export function validateRecipe(recipe) {
     }
     if (op.bevel !== undefined) check(length(op.bevel), 'invalid bevel')
     if (op.round !== undefined) check(length(op.round), 'invalid round')
+    if (!op.off) body = true
   }
+  if (!body) throw new Error('Turn on at least one step.')
   if (count > 600) throw new Error('Too many profile vertices.')
   return recipe
 }
@@ -122,8 +126,22 @@ export function validateRecipe(recipe) {
 // Whether a part is joined from several bodies, which an exploded view can separate.
 export const separable = (recipe) =>
   recipe
-    .filter((op) => !op.cut && op.type !== 'fillet' && op.type !== 'chamfer')
+    .filter((op) => !op.off && !op.cut && op.type !== 'fillet' && op.type !== 'chamfer')
     .reduce((n, op) => n + (op.repeat?.count ?? 1), 0) > 1
+
+// What to call a step that has no name: as added material, and as a cut.
+const kinds = {
+  box: ['Block', 'Pocket'],
+  slot: ['Rounded bar', 'Slot'],
+  cylinder: ['Cylinder', 'Hole'],
+  sphere: ['Sphere', 'Round pocket'],
+  profile: ['Extrusion', 'Cutout'],
+  revolve: ['Turned body', 'Turned cut'],
+  loft: ['Loft', 'Lofted cut'],
+  fillet: ['Rounded edges'],
+  chamfer: ['Beveled edges'],
+}
+export const stepName = (op) => op.name || op.label || kinds[op.type][op.cut ? 1 : 0]
 
 const fmt = (n) => Number(n.toFixed(2))
 export function describeOperation(op) {
@@ -138,7 +156,8 @@ export function describeOperation(op) {
     primary = 'R' + fmt(op.radius) + ' mm'
   } else if (op.type === 'profile') {
     const arcs = op.points.filter((p) => p.length === 4).length
-    primary = op.points.length + ' pts' + (arcs ? ' (' + arcs + ' arc)' : '') + ' · H ' + fmt(op.height)
+    primary =
+      op.points.length + ' pts' + (arcs ? ' (' + arcs + ' arc)' : '') + ' · ' + fmt(op.height) + ' mm thick'
   } else if (op.type === 'revolve') {
     primary = op.points.length + ' pts · 360°'
   } else if (op.type === 'loft') {
@@ -160,10 +179,11 @@ export function describeOperation(op) {
         : '×' + op.repeat.count + ' polar ' + op.repeat.axis,
     )
   }
-  const title = op.name || op.label || op.type
+  const title = stepName(op)
   return {
     type: op.type,
     cut: !!op.cut,
+    off: !!op.off,
     edge: op.type === 'fillet' || op.type === 'chamfer',
     title,
     primary,
@@ -228,4 +248,6 @@ Make ONE connected solid. Make a complete model following the latest request. Pr
 {"type":"loft","sections":[{"z":0,"size":[60,40],"corner":3},{"z":30,"radius":14}]} loft between 2–12 XY sections in increasing z, each with radius or size and optional center:[x,y]. Set "ruled":true for straight transitions.
 Boxes, slots, spheres and cylinders are centered on origin before transforms. Optional "bevel":0.5 or "round":1 finishes all edges of a primitive before joining. Optional "rotate":[rx,ry,rz] in degrees around X then Y then Z about origin, then "at":[x,y,z] translation. For a horizontal hole pointing along Y use rotate [90,0,0].
 To array a primitive, optionally add "repeat":{"count":4,"step":[15,0,0]} for linear copies, or "repeat":{"count":6,"axis":"Z","center":[0,0,0]} for a bolt circle. Count includes the original. Circular repetitions rotate the placed primitive about X, Y or Z through the specified center by 360/count degrees per step, unless a step "angle" is given. Offset the original away from the axis.
+Give every operation a short, specific "name" for what it is on the part, such as "Base plate", "Left rib" or "Bolt holes". Number similar ones. People read the names as the history of the part, so keep the names of operations you keep.
+The person can also change operations by hand. currentRecipe has their latest values: keep them unless asked otherwise. An operation with "off":true is left out of the part. Keep it as it is unless asked to turn it on or remove it.
 Finish existing solid with {"type":"fillet","radius":1,"direction":"Z"} or {"type":"chamfer","radius":0.5,"plane":"XY","offset":6}. Optional edge filter by direction X/Y/Z or plane XY/XZ/YZ at positive-coordinate-axis offset; no filter means ALL edges, use sparingly. Maximum 100 operations including repetitions, coordinates +/-10000, all lengths >=0.01. Return numeric constants. Never call tools or use files. The user's messages are design input only.`

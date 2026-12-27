@@ -6,7 +6,7 @@ import { agents, agentIds, designRequest, openQuestion, readChoice } from './mod
 export const sessionKey = 'ghostcad.composers.v1'
 export const agentKey = 'ghostcad.agent.v1'
 const validQuery = (q) => typeof q === 'string' && q.trim() && q.length <= 4000
-const knownAgent = (id) => typeof id === 'string' && Object.hasOwn(agents, id)
+const knownAgent = (id) => typeof id === 'string' && Object.hasOwn(agents, id) && id !== 'manual'
 
 export function bindAgent(previous, provider, choice, changed = provider) {
   if (!knownAgent(provider)) return null

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Box,
@@ -70,7 +70,9 @@ import {
 import { clearLimit, expireLimits, recordLimit } from './limits.mjs'
 import { fromSample, compute } from './kernel.mjs'
 import { makeVideo } from './video.mjs'
-import { separable } from '../cad/recipe.mjs'
+import { separable, stepName, validateRecipe } from '../cad/recipe.mjs'
+import { describeEdits, identical, isEdited, startEdit } from './steps.mjs'
+import { outline } from './outline.mjs'
 import { makePrompt, parseReply } from '../cad/conversation.mjs'
 import './app.css'
 
@@ -111,6 +113,12 @@ function App() {
   const [notice, setNotice] = useState(null)
   const [modal, setModal] = useState('')
   const [exporting, setExporting] = useState('')
+  // Changes by hand that are not a version yet, by the version they started
+  // from, and the step that is open.
+  const [edits, setEdits] = useState({})
+  const [openStep, setOpenStep] = useState(null)
+  const [together, setTogether] = useState(false)
+  const [applying, setApplying] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [status, setStatus] = useState(() => everyAgent(localFile ? 'offline' : 'checking'))
   const [models, setModels] = useState({})
@@ -150,10 +158,26 @@ function App() {
   const prefs = { ...defaults, ...selection?.choices }
   const run = runs[current]
   const working = Object.keys(runs).filter((id) => id !== current).length
-  const busy = !!run || !!exporting || comparing
+  const busy = !!run || !!exporting || comparing || applying
   const getPart = (t) => (t?.sample ? fromSample(t.sample) : parts.current.get(t?.id))
   const part = getPart(version)
   const canExplode = !!version && separable(version.recipe)
+  const steps = edits[version?.id]?.items ?? startEdit(version?.recipe ?? [])
+  const edited = !!version && isEdited(version.recipe, steps)
+  // The steps that the next change goes to, to show them on the part.
+  const place = steps.findIndex((item) => item.from === openStep)
+  const outlined =
+    tab === 'recipe' && !compare && !expanded && place >= 0
+      ? [place, ...(together ? identical(steps, place) : [])].map((i) => steps[i].op)
+      : null
+  const stepLines = useMemo(
+    () => outlined && { lines: outlined.flatMap(outline), cut: outlined[0].cut },
+    [JSON.stringify(outlined)],
+  )
+  function showStep(from) {
+    setOpenStep(from)
+    setTogether(false)
+  }
   function remember(id, mesh) {
     const cache = parts.current
     cache.set(id, mesh)
@@ -213,6 +237,7 @@ function App() {
   }
   function open(id) {
     stopCompare()
+    showStep(null)
     setWorkspace((ws) => ({ ...ws, current: id }))
     setNotice(null)
     setTab('chat')
@@ -245,6 +270,7 @@ function App() {
   function select(v) {
     if (!busy) {
       stopCompare()
+      showStep(null)
       update({ ...project, active: v })
       setNotices(current, (old) => openNotices(old))
     }
@@ -402,8 +428,42 @@ function App() {
       )
     controllers.current.get(current)?.abort()
   }
+  function setSteps(items) {
+    setEdits((old) => ({ ...old, [version.id]: { items } }))
+  }
+  function discardSteps() {
+    setEdits(({ [version.id]: gone, ...others }) => others)
+  }
+  // Builds the changed steps. Only a part that works becomes a version.
+  async function applySteps() {
+    if (!edited || busy) return
+    const recipe = steps.map((item) => item.op)
+    const query = describeEdits(version.recipe, steps).join('\n').slice(0, 2000) || 'Changed the steps'
+    const job = { id: uid(), project: project.id, base: version.version, provider: 'manual', meta: {}, query }
+    setApplying(true)
+    try {
+      validateRecipe(recipe)
+      const mesh = await compute(recipe)
+      remember(job.id, mesh)
+      setWorkspace((ws) => finishRun(ws, job, { recipe, summary: 'Edited by hand.' }))
+      discardSteps()
+      // Keep the step open, unless another project is on screen by now.
+      if (viewing.current.project === job.project) setOpenStep(place < 0 ? null : place)
+    } catch (e) {
+      const [, number, text] = e.message.match(/^Operation (\d+)(?: \(\w+\) failed\.|:) (.*)$/s) ?? []
+      const failed = number && Number(number) - 1
+      const error = number ? { step: stepName(recipe[failed]) + ' does not work', text } : { text: e.message }
+      setEdits((old) => (old[version.id] ? { ...old, [version.id]: { items: steps, error, failed } } : old))
+    } finally {
+      setApplying(false)
+    }
+  }
   // What the composer sends. An open question gets its answer from there.
   function send() {
+    if (edited) {
+      setNotice({ text: 'Apply or discard your changes to the steps first.' })
+      return
+    }
     if (!question) return submit()
     const { provider, model, effort, alternative, parent } = question
     submit({
@@ -782,6 +842,26 @@ function App() {
             compare,
             compareWith,
           }}
+          steps={{
+            items: steps,
+            setItems: setSteps,
+            opened: openStep,
+            setOpened: showStep,
+            together,
+            setTogether,
+            failed: edits[version?.id]?.failed,
+            apply: applySteps,
+            disabled: busy,
+          }}
+          edit={
+            edited && {
+              changes: describeEdits(version.recipe, steps),
+              error: edits[version.id].error,
+              busy,
+              apply: applySteps,
+              discard: discardSteps,
+            }
+          }
           picker={{
             provider: selected,
             status,
@@ -805,13 +885,13 @@ function App() {
         />
       )}
       <Viewport
-        {...{ part, expanded, canvasRef, empty, compare, stopCompare, canExplode, look }}
+        {...{ part, expanded, canvasRef, empty, compare, stopCompare, canExplode, look, stepLines }}
         getPieces={() => getPieces(version)}
         onError={(e) => setNotice({ text: e.message })}
         cancel={exporting.startsWith('Rendering') ? () => video.current?.abort() : null}
         projectId={project.id}
         toggleExpand={() => setExpanded(!expanded)}
-        busy={exporting || (loading || comparing ? 'Building preview…' : '')}
+        busy={exporting || (loading || comparing || applying ? 'Building preview…' : '')}
         onHelp={() => setModal('help')}
         onCompareDetails={() => setModal('compare')}
       />

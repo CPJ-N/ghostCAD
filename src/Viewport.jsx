@@ -101,6 +101,29 @@ function Compass({ camera, onView }) {
   )
 }
 
+// Where the selected step is, also behind other material.
+function StepOutline({ step, project }) {
+  if (!step || !project) return null
+  const path = step.lines
+    .map(
+      (line) =>
+        'M' +
+        line
+          .map((p) => {
+            const [x, y] = project.proj.point(...p)
+            return (x / project.ratio).toFixed(1) + ' ' + (y / project.ratio).toFixed(1)
+          })
+          .join('L'),
+    )
+    .join('')
+  return (
+    <svg className={'stepOutline' + (step.cut ? ' cut' : '')} width="100%" height="100%" aria-hidden="true">
+      <path className="halo" d={path} />
+      <path d={path} />
+    </svg>
+  )
+}
+
 function Measure({ points, project }) {
   if (!project || !points.length) return null
   const screen = points.map((p) => project.proj.point(...p).map((x) => x / project.ratio))
@@ -208,6 +231,7 @@ export function Viewport({
   onError,
   cancel,
   look,
+  stepLines,
 }) {
   // Pieces of the part and how far apart they are, from 0 to 1.
   const [explosion, setExplosion] = useState(null)
@@ -342,7 +366,7 @@ export function Viewport({
         other.height = canvas.height
         paint(other, compare.part, view, options)
       }
-      if (points.length) refresh((v) => v + 1)
+      if (points.length || stepLines) refresh((v) => v + 1)
     })
     return () => cancelAnimationFrame(frame)
   }, [part, size, camera, quick, grid, mode, color, section, points.length, canvasRef, compare, frameData])
@@ -478,6 +502,7 @@ export function Viewport({
               <Divider {...{ split, setSplit, compare, part }} onClose={stopCompare} onDetails={onCompareDetails}/>
             </>
           )}
+          {!explosion?.amount && <StepOutline step={stepLines} project={last.current} />}
           <Measure points={points} project={last.current} />
           <div className="viewMenus">
             <Menu

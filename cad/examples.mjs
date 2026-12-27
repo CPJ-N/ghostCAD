@@ -1,11 +1,19 @@
-const box = (size, at, extra = {}) => ({ type: 'box', size, at, ...extra })
-const cylinder = (radius, height, at, extra = {}) => ({ type: 'cylinder', radius, height, at, ...extra })
+const box = (name, size, at, extra = {}) => ({ type: 'box', name, size, at, ...extra })
+const cylinder = (name, radius, height, at, extra = {}) => ({
+  type: 'cylinder',
+  name,
+  radius,
+  height,
+  at,
+  ...extra,
+})
 
 export function motorMount({ reinforced = true, bore = 40, bolts = 6 } = {}) {
   const recipe = [
-    box([146, 90, 12], [0, 0, 6], { corner: 10, bevel: 1.3 }),
+    box('Base plate', [146, 90, 12], [0, 0, 6], { corner: 10, bevel: 1.3 }),
     {
       type: 'profile',
+      name: 'Upright',
       points: [
         [-47, 9],
         [47, 9],
@@ -17,21 +25,24 @@ export function motorMount({ reinforced = true, bore = 40, bolts = 6 } = {}) {
       at: [0, 16, 0],
       bevel: 1.25,
     },
-    cylinder(28, 23, [0, 13, 57], { rotate: [90, 0, 0], bevel: 1 }),
-    cylinder(bore / 2, 40, [0, 12, 57], { rotate: [90, 0, 0], cut: true }),
-    cylinder(bore / 2 + 2.5, 6, [0, 1, 57], { rotate: [90, 0, 0], cut: true }),
+    cylinder('Hub', 28, 23, [0, 13, 57], { rotate: [90, 0, 0], bevel: 1 }),
+    cylinder('Center bore', bore / 2, 40, [0, 12, 57], { rotate: [90, 0, 0], cut: true }),
+    cylinder('Bore recess', bore / 2 + 2.5, 6, [0, 1, 57], { rotate: [90, 0, 0], cut: true }),
   ]
+  let slot = 0
   for (const x of [-57, 57])
     for (const y of [-21, 21]) {
+      slot++
       recipe.push(
-        { type: 'slot', size: [10, 24, 20], at: [x, y, 6], cut: true },
-        { type: 'slot', size: [16, 30, 7], at: [x, y, 12], cut: true },
+        { type: 'slot', name: 'Mounting slot ' + slot, size: [10, 24, 20], at: [x, y, 6], cut: true },
+        { type: 'slot', name: 'Slot recess ' + slot, size: [16, 30, 7], at: [x, y, 12], cut: true },
       )
     }
   if (reinforced) {
     for (const x of [-42, 42])
       recipe.push({
         type: 'profile',
+        name: x < 0 ? 'Left rib' : 'Right rib',
         points: [
           [-36, 10],
           [12, 10],
@@ -49,8 +60,8 @@ export function motorMount({ reinforced = true, bore = 40, bolts = 6 } = {}) {
       const x = +(36 * Math.cos(a)).toFixed(5),
         z = +(57 + 36 * Math.sin(a)).toFixed(5)
       recipe.push(
-        cylinder(3.5, 24, [x, 16, z], { rotate: [90, 0, 0], cut: true }),
-        cylinder(5.5, 6, [x, 8, z], { rotate: [90, 0, 0], cut: true }),
+        cylinder('Bolt hole ' + (i + 1), 3.5, 24, [x, 16, z], { rotate: [90, 0, 0], cut: true }),
+        cylinder('Counterbore ' + (i + 1), 5.5, 6, [x, 8, z], { rotate: [90, 0, 0], cut: true }),
       )
     }
   }
@@ -60,17 +71,17 @@ export function motorMount({ reinforced = true, bore = 40, bolts = 6 } = {}) {
 export function flange({ diameter = 100, bore = 32, bolts = 6, thickness = 12 } = {}) {
   const r = diameter / 2
   const recipe = [
-    cylinder(r, thickness, [0, 0, thickness / 2], { bevel: 1 }),
-    cylinder(r * 0.56, thickness + 5, [0, 0, thickness + 2], { bevel: 1 }),
-    cylinder(bore / 2, thickness * 4 + 12, [0, 0, thickness], { cut: true }),
+    cylinder('Disc', r, thickness, [0, 0, thickness / 2], { bevel: 1 }),
+    cylinder('Hub', r * 0.56, thickness + 5, [0, 0, thickness + 2], { bevel: 1 }),
+    cylinder('Center bore', bore / 2, thickness * 4 + 12, [0, 0, thickness], { cut: true }),
   ]
   for (let i = 0; i < bolts; i++) {
     const a = (i * 2 * Math.PI) / bolts
     const x = r * 0.78 * Math.cos(a),
       y = r * 0.78 * Math.sin(a)
     recipe.push(
-      cylinder(r * 0.08, thickness + 4, [x, y, thickness / 2], { cut: true }),
-      cylinder(r * 0.13, thickness / 2, [x, y, thickness], { cut: true }),
+      cylinder('Bolt hole ' + (i + 1), r * 0.08, thickness + 4, [x, y, thickness / 2], { cut: true }),
+      cylinder('Counterbore ' + (i + 1), r * 0.13, thickness / 2, [x, y, thickness], { cut: true }),
     )
   }
   return recipe
@@ -78,33 +89,38 @@ export function flange({ diameter = 100, bore = 32, bolts = 6, thickness = 12 } 
 
 export function plate({ width = 100, depth = 70, thickness = 8, hole = 6 } = {}) {
   const recipe = [
-    box([width, depth, thickness], [0, 0, thickness / 2], {
+    box('Plate', [width, depth, thickness], [0, 0, thickness / 2], {
       corner: Math.min(width, depth) / 10,
       bevel: 0.6,
     }),
   ]
   for (const x of [-width * 0.38, width * 0.38])
     for (const y of [-depth * 0.35, depth * 0.35])
-      recipe.push(cylinder(hole / 2, thickness + 4, [x, y, thickness / 2], { cut: true }))
+      recipe.push(
+        cylinder('Hole ' + recipe.length, hole / 2, thickness + 4, [x, y, thickness / 2], { cut: true }),
+      )
   return recipe
 }
 
 export function enclosure({ width = 96, depth = 62, thickness = 3, height = 35 } = {}) {
   const t = thickness
   const recipe = [
-    box([width, depth, height], [0, 0, height / 2], { corner: 8, bevel: 0.8 }),
-    box([width - 2 * t, depth - 2 * t, height], [0, 0, height / 2 + t], { corner: 5, cut: true }),
+    box('Shell', [width, depth, height], [0, 0, height / 2], { corner: 8, bevel: 0.8 }),
+    box('Inside', [width - 2 * t, depth - 2 * t, height], [0, 0, height / 2 + t], { corner: 5, cut: true }),
   ]
+  let post = 0
   for (const x of [-width / 2 + 9, width / 2 - 9])
     for (const y of [-depth / 2 + 9, depth / 2 - 9]) {
+      post++
       recipe.push(
-        cylinder(4, height - 5, [x, y, (height - 5) / 2], { bevel: 0.5 }),
-        cylinder(1.6, height, [x, y, height / 2 + t], { cut: true }),
+        cylinder('Screw post ' + post, 4, height - 5, [x, y, (height - 5) / 2], { bevel: 0.5 }),
+        cylinder('Screw hole ' + post, 1.6, height, [x, y, height / 2 + t], { cut: true }),
       )
     }
   for (let i = -3; i <= 3; i++)
     recipe.push({
       type: 'slot',
+      name: 'Vent ' + (i + 4),
       size: [3, 14, t + 4],
       rotate: [90, 0, 0],
       at: [i * 6, -depth / 2 + t / 2, height / 2],
