@@ -3,6 +3,7 @@
 //
 //   login    the vendor's sign-in command, for messages
 //   check    arguments that report sign-in, read by state({ code, stdout, output })
+//   keys     variables that sign in without a plan, used if there is no other login
 //   models   arguments that list models, read by parseModels(stdout)
 //   effort   'model' if the CLI takes the effort as part of the model's name
 //   prompt   'stdin', or 'file' for a CLI that only reads one
@@ -63,6 +64,7 @@ export const adapters = {
     name: 'Claude Code',
     command: 'claude',
     check: ['auth', 'status', '--json'],
+    keys: /^(ANTHROPIC_|CLAUDE_CODE_USE_|CLAUDE_CODE_OAUTH_TOKEN$)/,
     state({ stdout }) {
       const auth = JSON.parse(stdout || '{}')
       if (!auth.loggedIn) return 'signin'

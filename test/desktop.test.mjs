@@ -5,7 +5,7 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createPage } from '../desktop/page.mjs'
-import { agentPath } from '../desktop/path.mjs'
+import { shellEnv } from '../desktop/path.mjs'
 
 const post = (body, { signal, headers } = {}) =>
   new Request('ghostcad://app/api/generate', {
@@ -70,7 +70,7 @@ test('stopping a request in the window stops its agent', async () => {
   }
 })
 
-test('agent CLIs are found on the PATH of the login shell', async () => {
+test('agent CLIs get the PATH and settings of the login shell', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ghostcad-shell-'))
   async function shell(name, body) {
     const file = join(dir, name)
@@ -83,9 +83,15 @@ test('agent CLIs are found on the PATH of the login shell', async () => {
     // A profile can print anything around the value.
     const noisy = await shell(
       'noisy',
-      'echo Welcome; PATH=/opt/tools:/usr/bin; export PATH; eval "$2"; echo bye',
+      'echo A=1 Welcome; export PATH=/opt/tools:/usr/bin HTTPS_PROXY="http://proxy:1" HOME=/elsewhere NOTE="a\nB=2"; eval "$2"; echo C=3',
     )
-    const found = (await agentPath({ env, shell: noisy })).split(':')
+    const added = await shellEnv({ env, shell: noisy })
+    assert.equal(added.HTTPS_PROXY, 'http://proxy:1')
+    assert.equal(added.NOTE.includes('B=2'), true)
+    // What the app already has stays, and nothing of the shell itself comes along.
+    for (const name of ['A', 'B', 'C', 'HOME', 'PWD', 'SHLVL', '_'])
+      assert.equal(added[name], undefined, name)
+    const found = added.PATH.split(':')
     assert.deepEqual(found.slice(0, 3), ['/opt/tools', '/usr/bin', '/bin'])
     assert(found.includes('/home/someone/.local/bin'))
     assert.equal(new Set(found).size, found.length)
@@ -94,12 +100,56 @@ test('agent CLIs are found on the PATH of the login shell', async () => {
     const slow = await shell('slow', 'sleep 20')
     for (const bad of [await shell('broken', 'exit 3'), slow, join(dir, 'missing')]) {
       const started = Date.now()
-      const path = (await agentPath({ env, shell: bad, timeout: 300 })).split(':')
+      const path = (await shellEnv({ env, shell: bad, timeout: 300 })).PATH.split(':')
       assert(Date.now() - started < 3000)
       assert.deepEqual(path.slice(0, 2), ['/usr/bin', '/bin'])
       assert(path.includes('/opt/homebrew/bin'))
     }
+    assert.deepEqual(await shellEnv({ env, shell: noisy, platform: 'win32' }), {})
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test(
+  'a stop before the first progress update settles the protocol request and releases the agent',
+  { timeout: 2000 },
+  async () => {
+    const started = Promise.withResolvers()
+    const page = createPage({
+      generate: async (_, { signal }) => {
+        started.resolve()
+        return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+      },
+    })
+    const stop = new AbortController()
+    const response = page.respond(post({ prompt: 'Unfinished' }, { signal: stop.signal }))
+    await started.promise
+    assert.equal(page.working(), 1)
+    stop.abort()
+    assert.equal((await response).status, 499)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(page.working(), 0)
+    assert.equal((await page.respond(post({}, { signal: stop.signal }))).status, 499)
+  },
+)
+
+test(
+  'closing the desktop app ends a waiting stream even if the CLI never sends more data',
+  { timeout: 2000 },
+  async () => {
+    const page = createPage({
+      generate: async (_, { onProgress, signal }) => {
+        onProgress({ phase: 'thinking' })
+        return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+      },
+    })
+    const reader = (await page.respond(post({ prompt: 'Waiting' }))).body.getReader()
+    assert(!(await reader.read()).done)
+    const waiting = reader.read()
+    page.stop()
+    assert((await waiting).done)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(page.working(), 0)
+  },
+)

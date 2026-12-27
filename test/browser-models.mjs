@@ -149,8 +149,12 @@ try {
   await chooseAgent('Antigravity')
   await page.setViewportSize({ width: 390, height: 844 })
   await page.reload()
-  await page.waitForFunction(() => /GPT Small/.test(document.querySelector('.modelSelect')?.innerText))
+  await page.waitForFunction(() =>
+    /Gemini Helium Extra/.test(document.querySelector('.modelSelect')?.innerText),
+  )
   await button.click()
+  await rail('Codex').click()
+  assert.equal(await label(), 'GPT Small')
   await rail('Favorites').click()
   assert.deepEqual(await names(), ['Model 3', 'GPT Big'])
   await picker.getByRole('button', { name: 'Remove Model 3 from favorites' }).click()

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { parseReply, makePrompt } from '../cad/conversation.mjs'
 import { adapters, requestFile } from './agents.mjs'
+import { findCommand } from './command.mjs'
 import { createReader, resetOf, usageLimit } from './stream.mjs'
 
 // Neither may start with a dash, so a CLI cannot read one as an option.
@@ -26,7 +27,8 @@ function validateModelOptions(adapter, { model = '', effort = '' }) {
   return { model, effort }
 }
 
-// Use the vendor's login and exclude API-key overrides from the child.
+// An API key in the environment would replace the plan someone signed in with,
+// and cost extra. Leave them all out. signIn adds an agent's own when needed.
 function sessionEnv(extra) {
   const env = { ...process.env }
   for (const k of Object.keys(env)) {
@@ -41,14 +43,15 @@ function sessionEnv(extra) {
 }
 
 // With onLine, output is delivered line by line and not collected.
-export function invoke(
+export async function invoke(
   binary,
   args,
   { cwd, input = '', env, signal, timeout = 600000, onLine, onErrorLine } = {},
 ) {
+  const command = await findCommand(binary)
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('Generation stopped.'))
-    const proc = spawn(binary, args, {
+    const proc = spawn(command.file, [...command.args, ...args], {
       cwd,
       env: sessionEnv(env),
       windowsHide: true,
@@ -64,7 +67,11 @@ export function invoke(
       killTimer
     const kill = (type) => {
       try {
-        if (process.platform === 'win32') proc.kill(type)
+        // The CLI can be a script that started the real program. End both.
+        if (process.platform === 'win32')
+          spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }).on('error', () =>
+            proc.kill(type),
+          )
         else process.kill(-proc.pid, type)
       } catch {
         /* Already exited. */
@@ -114,15 +121,35 @@ export function invoke(
   })
 }
 
-export async function providerState(id, run = invoke) {
-  const { command, check, state } = adapterFor(id)
-  try {
-    const { code, stdout = '', stderr = '' } = await run(command, check, { timeout: 10000, cwd: tmpdir() })
-    return state({ code, stdout, output: stdout + ' ' + stderr })
-  } catch (e) {
-    return e.code === 'ENOENT' ? 'missing' : 'unknown'
+// Uses the plan someone signed in with. Only without one does an agent get its
+// own keys from the environment, and that counts as an API login.
+async function signIn(id, run, signal) {
+  const { command, check, state, keys } = adapterFor(id)
+  async function ask(env) {
+    try {
+      const {
+        code,
+        stdout = '',
+        stderr = '',
+      } = await run(command, check, {
+        timeout: 10000,
+        cwd: tmpdir(),
+        signal,
+        env,
+      })
+      return state({ code, stdout, output: stdout + ' ' + stderr })
+    } catch (e) {
+      return e.code === 'ENOENT' ? 'missing' : 'unknown'
+    }
   }
+  const status = await ask()
+  if (status !== 'signin' || !keys) return { status }
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => keys.test(name)))
+  if (Object.keys(env).length && ['ready', 'api'].includes(await ask(env))) return { status: 'api', env }
+  return { status }
 }
+
+export const providerState = async (id, run = invoke, signal) => (await signIn(id, run, signal)).status
 
 export async function listProviders(run = invoke) {
   const ids = Object.keys(adapters)
@@ -146,7 +173,9 @@ function explain({ name, login }, { failure, resets }, output) {
   const reason = failure || output
   if (usageLimit.test(reason)) {
     // Some limits are for one model, such as "You've hit your Opus limit".
-    const model = reason.match(/(?:hit|reached) your ([A-Z]\w+) limit/)?.[1]
+    const named = reason.match(/(?:hit|reached) your ([A-Z]\w+) limit/)?.[1]
+    const model =
+      named ?? (/\b(?:on|for) (?:this|the selected) model\b/i.test(reason) ? 'selected model' : null)
     const until = resets ?? resetOf(reason)
     return Object.assign(new Error(name + ' reached its ' + (model ?? 'usage') + ' limit.'), {
       limit: { ...(model ? { model } : {}), ...(until ? { resets: until } : {}) },
@@ -163,9 +192,11 @@ export async function generate(data, { signal, run = invoke, onProgress } = {}) 
   const adapter = adapterFor(id)
   const options = validateModelOptions(adapter, data)
   const prompt = makePrompt(data)
-  const status = await providerState(id, run)
-  if (status !== 'ready' && status !== 'installed')
-    throw new Error('Check your ' + adapter.name + ' subscription login in Agent settings.')
+  signal?.throwIfAborted()
+  const { status, env: keys } = await signIn(id, run, signal)
+  signal?.throwIfAborted()
+  if (!['ready', 'installed', 'api'].includes(status))
+    throw new Error('Check your ' + adapter.name + ' login in Agent settings.')
   const dir = await mkdtemp(join(tmpdir(), 'ghostcad-'))
   try {
     const out = join(dir, 'answer.txt')
@@ -177,9 +208,10 @@ export async function generate(data, { signal, run = invoke, onProgress } = {}) 
     const { state } = reader
     let result
     try {
+      signal?.throwIfAborted()
       result = await run(adapter.command, adapter.args({ ...options, out }), {
         cwd: dir,
-        env: adapter.env,
+        env: { ...adapter.env, ...keys },
         input: fromFile ? '' : adapter.input ? adapter.input(prompt) : prompt,
         signal: signal ? AbortSignal.any([signal, giveUp.signal]) : giveUp.signal,
         onLine: reader.line,

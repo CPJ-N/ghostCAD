@@ -56,7 +56,7 @@ test('the provider adapters check login, send the design via stdin and remove te
   }
 })
 
-test('no API key fallback when a subscription is unavailable', async () => {
+test('the login check tells a subscription from an API login', async () => {
   assert.equal(
     await providerState('codex', async () => ({ code: 0, stderr: 'Logged in with API key' })),
     'api',
@@ -80,7 +80,7 @@ test('no API key fallback when a subscription is unavailable', async () => {
   )
   await assert.rejects(
     generate({ ...request, provider: 'claude' }, { run: async () => ({ code: 1, stdout: '{}' }) }),
-    /subscription/,
+    /Claude Code login/,
   )
   await assert.rejects(generate({ ...request, provider: 'other' }), /Choose/)
   await assert.rejects(
@@ -90,6 +90,40 @@ test('no API key fallback when a subscription is unavailable', async () => {
     ),
     /usage limit/,
   )
+})
+
+test('a subscription comes first, and Claude Code gets its own API key only without one', async () => {
+  const names = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY']
+  const before = names.map((name) => process.env[name])
+  names.forEach((name) => (process.env[name] = 'secret'))
+  try {
+    let subscribed = true
+    const sent = []
+    // Like the real CLI, which prefers a key to a subscription.
+    const run = async (cmd, args, { env = {}, input, onLine }) => {
+      assert.equal(env.OPENAI_API_KEY, undefined)
+      if (!input) {
+        const authMethod = env.ANTHROPIC_API_KEY ? 'api_key' : subscribed ? 'claude.ai' : 'none'
+        return { code: 0, stdout: JSON.stringify({ loggedIn: authMethod !== 'none', authMethod }) }
+      }
+      sent.push(env.ANTHROPIC_API_KEY)
+      onLine(claudeDone(JSON.stringify(result)))
+      return { code: 0 }
+    }
+    assert.equal(await providerState('claude', run), 'ready')
+    await generate({ ...request, provider: 'claude' }, { run })
+    subscribed = false
+    assert.equal(await providerState('claude', run), 'api')
+    assert.deepEqual(await generate({ ...request, provider: 'claude' }, { run }), result)
+    assert.deepEqual(sent, [undefined, 'secret'])
+    delete process.env.ANTHROPIC_API_KEY
+    assert.equal(await providerState('claude', run), 'signin')
+  } finally {
+    names.forEach((name, i) => {
+      if (before[i] === undefined) delete process.env[name]
+      else process.env[name] = before[i]
+    })
+  }
 })
 
 test('Claude Code progress moves from thinking to the named part and its operation count', async () => {
@@ -384,4 +418,25 @@ test('an explicit repair includes the failed recipe without altering the last go
   assert.match(request, /Disconnected solids/)
   assert.equal(data.recipe[3].radius, 20)
   assert(!makePrompt(data).includes('failedAttempt'))
+})
+
+test('an agent stopped during sign-in checking never receives the design', async () => {
+  const ctl = new AbortController()
+  const calls = []
+  await assert.rejects(
+    generate(
+      { ...request, provider: 'codex' },
+      {
+        signal: ctl.signal,
+        run: async (cmd, args, { signal }) => {
+          calls.push(args)
+          assert.equal(signal, ctl.signal)
+          ctl.abort()
+          return codexReady
+        },
+      },
+    ),
+    { name: 'AbortError' },
+  )
+  assert.deepEqual(calls, [['login', 'status']])
 })

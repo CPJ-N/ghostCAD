@@ -1,5 +1,6 @@
 import { motorMount, starters } from '../cad/examples.mjs'
 import { validateRecipe } from '../cad/recipe.mjs'
+import { limitFor } from './limits.mjs'
 export const agents = {
   codex: {
     name: 'Codex',
@@ -49,15 +50,23 @@ export const agents = {
 
 // The agents that run as a CLI on this computer.
 export const agentIds = Object.keys(agents).filter((id) => agents[id].login)
-export const usable = (state) => state === 'ready' || state === 'installed'
-export const firstAgent = (status) =>
-  agentIds.find((id) => status[id] === 'ready') ?? agentIds.find((id) => usable(status[id])) ?? 'paste'
+// In order of preference: a subscription, a CLI that still has to verify its
+// login, and an API login, which can cost extra for each request.
+const states = ['ready', 'installed', 'api']
+export const usable = (state) => states.includes(state)
+const preferred = (ids, status) =>
+  ids
+    .filter((id) => usable(status[id]))
+    .sort((a, b) => states.indexOf(status[a]) - states.indexOf(status[b]))[0]
+export const firstAgent = (status) => preferred(agentIds, status) ?? 'paste'
 
-// A limit is { model?, resets? }, where resets is a time in ms or the CLI's own words.
-export const usedUp = (limit, now = Date.now()) => !!limit && !(limit.resets <= now)
-// Another connected agent that can take over a request.
-export const nextAgent = (status, id, limits, now) =>
-  agentIds.find((other) => other !== id && usable(status[other]) && !usedUp(limits[other], now))
+// Another agent that can take over a request.
+export function nextAgent(status, id, limits, now = Date.now(), prefs = {}) {
+  return preferred(
+    agentIds.filter((other) => other !== id && !limitFor(limits, other, prefs[other]?.model, now)),
+    status,
+  )
+}
 function resetText(resets, now) {
   if (!resets) return ''
   if (typeof resets === 'string') return 'It resets ' + (/^\d/.test(resets) ? 'at ' : 'on ') + resets + '.'
@@ -79,7 +88,7 @@ export const limitText = ({ model, resets }, now = Date.now()) =>
 export const statusText = {
   installed: 'CLI installed',
   ready: 'Connected',
-  api: 'Non-subscription login',
+  api: 'API login · pay per use',
   signin: 'Sign in required',
   missing: 'CLI not installed',
   unknown: 'Unable to check',
@@ -133,6 +142,8 @@ export function appendTurn(project, request, provider, result, meta = {}) {
     parent: project.active,
     recipe: result.recipe,
     sample: result.sample,
+    ...(meta.alternative ? { alternative: meta.alternative } : {}),
+    ...(meta.reply ? { reply: true } : {}),
     ...(meta.model ? { model: meta.model } : {}),
     ...(meta.effort ? { effort: meta.effort } : {}),
   }
@@ -152,12 +163,26 @@ export const maxRuns = 4
 export function finishRun(workspace, run, result) {
   return {
     ...workspace,
-    projects: workspace.projects.map((p) =>
-      p.id === run.project
-        ? appendTurn({ ...p, active: run.base }, run.query, run.provider, result, { ...run.meta, id: run.id })
-        : p,
-    ),
+    projects: workspace.projects.map((p) => {
+      if (p.id !== run.project) return p
+      const { alternative, reply } = run
+      const next = appendTurn({ ...p, active: run.base }, run.query, run.provider, result, {
+        ...run.meta,
+        id: run.id,
+        alternative,
+        reply,
+      })
+      // A question about an alternative has no part to show yet.
+      return alternative && !result.recipe ? { ...next, active: p.active } : next
+    }),
   }
+}
+
+// A question that a model asked while trying an alternative. The answer goes
+// back to that model, whichever agent the project uses.
+export function openQuestion({ turns }) {
+  const last = turns.at(-1)
+  return last?.alternative && !last.recipe ? last : null
 }
 
 // Clear out unused projects, except those with a run or a draft in progress.
@@ -185,19 +210,47 @@ export function elapsed(ms) {
   return s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's'
 }
 
-// Follow the selected branch, so restoring V1 and asking for a change does
-// not send the unrelated V2 geometry to a different provider.
-export function contextFor(project, prompt) {
-  let next = project.active
-  const history = []
-  const current = project.turns.find((t) => t.recipe && t.version === next)
-  for (const t of project.turns.slice().reverse()) {
-    if (t.recipe ? t.version !== next : t.parent !== next) continue
-    history.unshift({ request: t.request, response: t.response })
-    if (t.recipe) next = t.parent
-    if (history.length >= 8) break
+// An alternative reuses exactly the input that preceded the chosen version.
+// When an alternative is itself retried, rewind past all the prior attempts.
+// In particular, never include a later question that happens to share a parent.
+export function designRequest(project, prompt, alternative) {
+  const turns = project.turns
+  const positions = new Map()
+  turns.forEach((t, i) => {
+    if (t.recipe) positions.set(t.version, i)
+  })
+  function rewind(i) {
+    while (turns[i]?.alternative) {
+      const earlier = positions.get(turns[i].alternative)
+      if (!(earlier < i)) break
+      i = earlier
+    }
+    return i
   }
-  return { prompt, recipe: current?.recipe, history }
+  const index = positions.get(alternative)
+  const original = turns[index]
+  if (alternative != null && !original) throw new Error('The original version is unavailable.')
+  const base = original ? (original.parent ?? null) : project.active
+  const start = original ? rewind(index) : turns.length
+  let next = base
+  const history = []
+  const current = turns[positions.get(base)]
+  for (let i = start; i > 0 && history.length < 8;) {
+    const t = turns[--i]
+    if (t.recipe ? t.version !== next : (t.parent ?? null) !== next) continue
+    history.unshift({ request: t.request, response: t.response })
+    if (t.recipe) next = t.parent ?? null
+    // A reply follows the question it answers, which leads back to the original.
+    if (t.alternative && !t.reply) i = rewind(i)
+  }
+  return {
+    base,
+    data: { prompt: original ? turns[start].request : prompt, recipe: current?.recipe, history },
+  }
+}
+
+export function contextFor(project, prompt) {
+  return designRequest(project, prompt).data
 }
 
 export function filename(title, version) {
@@ -215,6 +268,9 @@ export function unpackProject(raw) {
   if (!raw || !Array.isArray(raw.turns) || raw.turns.length > 1000 || typeof raw.title !== 'string')
     throw new Error('Invalid GhostCAD project.')
   let version = 0
+  const prior = new Map()
+  const original = (t) => (t.alternative ? original(prior.get(t.alternative)) : t)
+  let last
   const turns = raw.turns.map((t) => {
     if (
       !t ||
@@ -227,7 +283,7 @@ export function unpackProject(raw) {
       validateRecipe(t.recipe)
       if (t.version !== ++version) throw new Error('Invalid version number.')
     }
-    return {
+    const turn = {
       id: uid(),
       provider: t.provider,
       request: t.request.slice(0, 4000),
@@ -241,18 +297,39 @@ export function unpackProject(raw) {
       ...(typeof t.model === 'string' && modelPattern.test(t.model) ? { model: t.model } : {}),
       ...(typeof t.effort === 'string' && effortPattern.test(t.effort) ? { effort: t.effort } : {}),
     }
+    // Keep a link to another version only if it really is the same request, or
+    // the answer to a question about it.
+    const source = prior.get(t.alternative)
+    if (source && source.parent === turn.parent) {
+      const answers =
+        t.reply === true && !last.recipe && last.alternative === source.version && last.parent === turn.parent
+      if (answers || original(source).request === turn.request) turn.alternative = source.version
+      if (answers) turn.reply = true
+    }
+    if (turn.recipe) prior.set(turn.version, turn)
+    last = turn
+    return turn
   })
   return {
     ...newProject(raw.title.slice(0, 90) || 'Imported part'),
     turns,
     example: raw.example === true,
     active:
-      Number.isInteger(raw.active) && raw.active > 0 && raw.active <= version ? raw.active : version || null,
+      raw.active === null && !turns.at(-1)?.recipe && turns.at(-1)?.parent === null
+        ? null
+        : Number.isInteger(raw.active) && raw.active > 0 && raw.active <= version
+          ? raw.active
+          : version || null,
   }
 }
 
 const modelPattern = /^[a-zA-Z0-9][a-zA-Z0-9._:/@+~-]{0,99}$/
 const effortPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,19}$/
+
+export function readChoice(value) {
+  const read = (text, pattern) => (typeof text === 'string' && pattern.test(text) ? text : '')
+  return { model: read(value?.model, modelPattern), effort: read(value?.effort, effortPattern) }
+}
 
 // The efforts a model accepts. A defaultEffort marks models that always need
 // one, because the CLI takes it as part of the model's name. For the CLI's default or a typed name the model
@@ -266,10 +343,10 @@ export function effortsFor(models = [], id) {
 }
 
 // The saved choice for an agent, without anything its CLI would refuse.
-export function choiceFor(models, { model = '', effort = '' } = {}) {
-  const valid = modelPattern.test(model) ? model : ''
-  const standard = models?.find((m) => m.id === valid)?.defaultEffort ?? ''
-  return { model: valid, effort: !models || effortsFor(models, valid).includes(effort) ? effort : standard }
+export function choiceFor(models, selection) {
+  const { model, effort } = readChoice(selection)
+  const standard = models?.find((m) => m.id === model)?.defaultEffort ?? ''
+  return { model, effort: !models || effortsFor(models, model).includes(effort) ? effort : standard }
 }
 
 export const levelName = (effort) =>
@@ -296,13 +373,7 @@ export function loadPrefs() {
   } catch {
     /* Storage may be unavailable. */
   }
-  const read = (value, pattern) => (typeof value === 'string' && pattern.test(value) ? value : '')
-  return Object.fromEntries(
-    agentIds.map((id) => [
-      id,
-      { model: read(saved?.[id]?.model, modelPattern), effort: read(saved?.[id]?.effort, effortPattern) },
-    ]),
-  )
+  return Object.fromEntries(agentIds.map((id) => [id, readChoice(saved?.[id])]))
 }
 
 export const favoritesKey = 'ghostcad.favorites.v1'

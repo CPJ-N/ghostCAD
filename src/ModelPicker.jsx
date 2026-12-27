@@ -11,15 +11,15 @@ import {
   limitText,
   searchModels,
   usable,
-  usedUp,
 } from './model.mjs'
+import { limitFor, usedUp } from './limits.mjs'
 
 // Browsers keep these shortcuts for their own tabs.
 const shortcuts = location.protocol === 'ghostcad:'
 const mac = /Mac/.test(navigator.userAgent)
 
 export function ModelPicker(props) {
-  const { provider, models, prefs, done } = props
+  const { provider, status, models, prefs, done } = props
   const choice = choiceFor(models[provider], prefs[provider])
   return (
     <Menu
@@ -30,6 +30,7 @@ export function ModelPicker(props) {
         <>
           <AgentIcon id={provider} size={17} />
           <span>{choiceLabel(provider, models[provider], choice)}</span>
+          {status[provider] === 'api' && <small>Pay per use</small>}
         </>
       }
     >
@@ -69,6 +70,7 @@ function Picker({
   const list = models[provider]
   const known = list?.find((m) => m.id === choice.model)
   const efforts = cli ? effortsFor(list, choice.model) : []
+  const limit = limitFor(limits, provider, choice.model)
 
   const entry = (agent, m) => ({ ...m, agent, star: true })
   let options
@@ -168,13 +170,15 @@ function Picker({
             onKeyDown={onKeyDown}
           />
         </label>
-        {!starred && usedUp(limits[provider]) && (
-          <p className="limitNote">Usage limit reached. {limitText(limits[provider])}</p>
+        {!starred && !limit && status[provider] === 'api' && (
+          <p className="limitNote">Uses your API login, which can cost extra for each request.</p>
         )}
+        {!starred && limit && <p className="limitNote">Usage limit reached. {limitText(limit)}</p>}
         <div className="modelOptions">
           {options.map((m, i) => {
             const active = m.agent === provider && m.id === choice.model
             const saved = favorites.some((f) => f.agent === m.agent && f.model === m.id)
+            const over = limitFor(limits, m.agent, m.id)
             const key = shortcuts && i < 9 ? (mac ? '⌘' : 'Ctrl ') + (i + 1) : ''
             return (
               <div key={m.agent + ' ' + m.id} className={'modelRow' + (i === at ? ' at' : '')}>
@@ -186,7 +190,11 @@ function Picker({
                   onClick={() => pick(m)}
                 >
                   {m.name}
-                  {m.detail && <small>{m.detail}</small>}
+                  {over && (starred || over.model) ? (
+                    <small className="modelLimit">Usage limit reached</small>
+                  ) : (
+                    m.detail && <small>{m.detail}</small>
+                  )}
                 </Item>
                 {m.star && (
                   <IconButton

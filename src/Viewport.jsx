@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronsLeftRight,
+  Table2,
   FlipHorizontal2,
   Slice,
   X,
@@ -137,7 +138,7 @@ function signedMm(n) {
   return (n > 0 ? '+' : n < 0 ? '−' : '') + mm(Math.abs(n))
 }
 
-function Divider({ split, setSplit, compare, part, onClose }) {
+function Divider({ split, setSplit, compare, part, onClose, onDetails }) {
   const change = (value) => setSplit(Math.max(3, Math.min(97, value)))
   function drag(e) {
     if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
@@ -179,6 +180,9 @@ function Divider({ split, setSplit, compare, part, onClose }) {
             ? 'Same vol'
             : signedMm(dVol) + ' cm³ (' + signedMm(pct) + '%)'}
         </span>
+        <IconButton title="Compare properties" onClick={onDetails}>
+          <Table2 />
+        </IconButton>
         <IconButton title="End comparison" onClick={onClose}>
           <X />
         </IconButton>
@@ -198,6 +202,7 @@ export function Viewport({
   canvasRef,
   compare,
   stopCompare,
+  onCompareDetails,
   canExplode,
   getPieces,
   onError,
@@ -470,7 +475,7 @@ export function Viewport({
                 style={{ clipPath: 'inset(0 ' + (100 - split) + '% 0 0)' }}
                 aria-label={'Version ' + compare.before}
               />
-              <Divider {...{ split, setSplit, compare, part }} onClose={stopCompare} />
+              <Divider {...{ split, setSplit, compare, part }} onClose={stopCompare} onDetails={onCompareDetails}/>
             </>
           )}
           <Measure points={points} project={last.current} />

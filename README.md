@@ -4,6 +4,8 @@ Design a mechanical part in a conversation. Ask one agent for a first pass, swit
 
 The workflow is inspired by [T3 Code](https://github.com/pingdotgg/t3code). The agent specifies the geometry. GhostCAD builds and checks it with [Replicad](https://replicad.xyz/) and OpenCascade. The viewport is for inspection. All changes to the part start in chat.
 
+GhostCAD is an independent project. It is not affiliated with, endorsed by or sponsored by the makers of the agents it can run.
+
 ![The example motor mount rendered by GhostCAD, with support ribs, recessed slots and a central bore](docs/motor-mount.png)
 
 ## Run the desktop app
@@ -17,7 +19,7 @@ npm run desktop
 
 `npm run package` builds an installable app in `release/`: a DMG on macOS or an AppImage on Linux. The macOS app is not signed with an Apple Developer ID, so a copy downloaded from the internet is blocked by Gatekeeper until you allow it in System Settings. A copy you build yourself opens normally.
 
-The app finds the agent CLIs through your login shell, so it sees the same ones as your terminal. It opens no network port. Quitting asks first if an agent is still working.
+The app reads your login shell’s settings, so it finds the same agent CLIs as your terminal and uses the same proxy. It opens no network port. Quitting asks first if an agent is still working.
 
 ### Run in a browser instead
 
@@ -43,7 +45,9 @@ Install only the CLIs you want. Use the vendor’s sign-in flow in your terminal
 | [Muse Code](https://dev.meta.ai/docs/muse-code) | `curl -fsSL https://dev.meta.ai/install.sh \| bash` | `muse login` with Meta |
 | [GitHub Copilot](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) | `npm install -g @github/copilot` | `copilot login` |
 
-Use current CLI releases. The CLI must be on the server’s PATH. Each provider controls access, quotas, usage charges and organizational settings. Verify the active plan in your CLI. GhostCAD does not sell AI usage. API keys in the server’s environment are not passed to the agents. Codex and Claude Code must report a subscription-style login. Copilot reports installation here and checks account access when you run it. OpenCode uses whichever providers you connected to it, which can include paid API keys, and offers free models without a login.
+Use current CLI releases. The CLI must be on the server’s PATH. Each provider controls access, quotas, usage charges and organizational settings. Verify the active plan in your CLI. GhostCAD does not sell AI usage. Copilot reports installation here and checks account access when you run it. OpenCode uses whichever providers you connected to it, which can include paid API keys, and offers free models without a login.
+
+**Plans and API logins.** GhostCAD prefers the plan you signed in with. An API key in your environment is not passed to an agent that has a plan, because the key would be used instead and billed separately. If Claude Code has no plan login, GhostCAD uses its own variables, such as `ANTHROPIC_API_KEY` or the Bedrock and Vertex settings. Codex works with a saved API login (`codex login --with-api-key`). An API login is marked **Pay per use** wherever you pick the agent, and GhostCAD never selects one on its own if another agent is ready.
 
 Click the model name in the composer to choose an agent, a **model** and a **thinking level** in one place. The lists come from the installed CLIs, and each agent remembers its own choice. Star the models you use most to keep them together, or search a long list. In the desktop app, ⌘1 to ⌘9 (Ctrl on Linux) pick from the list. Use **+** to connect another agent. Type any other model name in **Agent settings**. Claude Code lists aliases that follow its latest models.
 
@@ -53,11 +57,22 @@ GhostCAD gives the agents no usable tools: no shell, files or web. Codex and Cla
 
 ### When a plan runs out
 
-You can change the agent or model before any message. The next one gets the conversation so far and the current part. If an agent reaches its usage limit, GhostCAD shows when it resets and offers to continue the same request with another connected agent. If none is left, copy the request into any other AI chat. GhostCAD never switches on its own, because that would use another plan without asking.
+You can change the agent or model before any message. If an agent reaches its usage limit, GhostCAD shows the reset time when the CLI supplies one. If only one model has run out, the picker marks that model and you can try another on the same plan. You can also continue the failed request with another available agent, or copy it into another AI chat. Limit indicators last for the session and clear on a known reset or a successful retry.
+
+Every handoff needs a click. The next agent gets the original request, its recent conversation and the part it started from. Any follow-up you typed while waiting stays in the composer.
 
 ### Run several agents at once
 
-Each project has its own agent. Send a request, start or open another project, and send one there. Up to four can work at the same time, with the same agent or different ones. **Projects** shows what each is doing, and a message appears when a part is ready elsewhere. Drafts stay with their project. Keep the page open while agents work, because reloading it stops them.
+Each project remembers its agent, model and thinking level. Send a request, start or open another project, and send one there. Up to four can work at the same time, with the same agent or different ones. **Projects** shows what each is doing, and a message appears when a part is ready elsewhere.
+
+Keep the page open while agents work. Reloading stops active requests. When local storage is available, GhostCAD recovers your draft and any interrupted request separately. Review the prompt and choose **Retry** to send it again from the version it was written for. A request stays listed until you retry or dismiss it, even if you open another version or send something else. Reopening the app never resubmits work on its own.
+
+### Compare two models on the same request
+
+1. Open **Versions** and click **Try another model** on any completed part. You can try this on the example motor mount.
+2. Check the original prompt and starting version. Pick an agent, model and thinking level, then click **Run with…**. **Other AI chat** takes you to a prompt preview for manual use.
+3. GhostCAD uses the same starting geometry and earlier messages. It omits the first model’s answer and later requests. The alternative is saved as a new version, leaving your draft and usual model in place. If the model asks a question first, your next message answers that model. Choose **Cancel answer** to go back to your usual one.
+4. Drag the comparison divider to inspect the two parts or open **Compare properties** in the comparison bar. Review dimensions, surface area and volume, then choose which version to continue from. Both stay in the project.
 
 **Other AI chat** works with a chat service you already have open. Send your request, copy the prepared prompt to that service, then paste its JSON response into GhostCAD. You can review the design data before copying it.
 
@@ -70,7 +85,7 @@ Each project has its own agent. Send a request, start or open another project, a
 3. In **Versions**, compare the two solids by dragging the divider. Select either version to branch from it. The later history remains available.
 4. Open **Export**. STEP contains the solid, STL contains binary triangles in millimeter coordinates, and PNG captures the viewport. **Exploded video** and **X-ray video** are eight-second looping MP4 files in full HD, in your chosen color. A GhostCAD project JSON file contains all versions and their messages. Import it from **Projects**.
 
-If a solid fails validation, the previous revision stays active. For a failed CLI-generated build, **Ask … to fix** sends the failed recipe and diagnostic with your request. This uses another agent turn. The stop button cancels the request in the open project. A request also ends after ten minutes. It cannot undo provider usage already incurred.
+If a solid fails validation, the previous revision stays active. For a failed CLI-generated build, **Ask … to fix** sends the failed recipe and diagnostic with your request. This uses another agent turn. For a pasted design, **Prepare a repair prompt** lets you review and copy the same information. The stop button cancels the request in the open project. A request also ends after ten minutes. Stopping cannot undo provider usage already incurred.
 
 | Inspect | Control |
 | --- | --- |
@@ -95,6 +110,7 @@ Color and display style are preview settings. Point measurements use the display
 ## Storage and privacy
 
 - Projects are stored in the desktop app’s own storage, or in local browser storage scoped to the origin. Export project files for backups, moving between browsers or before clearing site data. The file preview and local server can have separate storage. If storage is blocked, the header shows **Session only**.
+- Drafts, interrupted prompts and model preferences stay in local storage. Project exports include completed messages, recipes and the agent and model used for each turn. They exclude unsent text and local preferences. Deleting a project clears its local draft and pending request.
 - In the browser version, the Node bridge listens on IPv4 loopback. Keep it private. It runs the selected executable using your local account. It has no multi-user authentication.
 - GhostCAD checks CLI status locally. When you submit a request, the chosen CLI receives the request, the selected revision’s geometry and up to eight relevant message pairs. The provider and CLI may retain data according to their settings. Only send designs you are comfortable sharing.
 - CAD instructions are data. The app validates operations and builds them in a disposable local Web Worker. It never executes agent-generated JavaScript, Python or shell commands. See [the CAD contract](docs/cad.md).

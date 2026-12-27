@@ -29,7 +29,20 @@ export const models = {
   })),
 }
 
-export async function openApp(generate, { listModels = async (id) => models[id] ?? [] } = {}) {
+const signedIn = async () => ({
+  codex: 'ready',
+  claude: 'ready',
+  antigravity: 'ready',
+  grok: 'signin',
+  opencode: 'ready',
+  muse: 'missing',
+  copilot: 'missing',
+})
+
+export async function openApp(
+  generate,
+  { listModels = async (id) => models[id] ?? [], listProviders = signedIn } = {},
+) {
   const browser = await chromium.launch()
   const server = createServer().listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -37,15 +50,7 @@ export async function openApp(generate, { listModels = async (id) => models[id] 
   server.on(
     'request',
     createHandler(port, {
-      listProviders: async () => ({
-        codex: 'ready',
-        claude: 'ready',
-        antigravity: 'ready',
-        grok: 'signin',
-        opencode: 'ready',
-        muse: 'missing',
-        copilot: 'missing',
-      }),
+      listProviders,
       listModels,
       generate,
     }),

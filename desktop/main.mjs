@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, Menu, protocol, session, shell } from 'electron'
 import * as providers from '../server/providers.mjs'
 import { createPage, origin } from './page.mjs'
-import { agentPath } from './path.mjs'
+import { shellEnv } from './path.mjs'
 
 const mac = process.platform === 'darwin'
 let win
@@ -17,9 +17,7 @@ protocol.registerSchemesAsPrivileged([
   },
 ])
 
-const located = agentPath().then((path) => {
-  process.env.PATH = path
-})
+const located = shellEnv().then((env) => Object.assign(process.env, env))
 const afterLocating =
   (action) =>
   async (...args) => {

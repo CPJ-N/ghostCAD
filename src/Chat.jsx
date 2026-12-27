@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   FileUp,
   History,
+  GitFork,
   MessageSquareText,
   Plus,
   Settings2,
@@ -19,7 +20,9 @@ import {
 } from 'lucide-react'
 import { AgentIcon, IconButton, Menu, Item, RunStatus } from './controls.jsx'
 import { ModelPicker } from './ModelPicker.jsx'
-import { agents, filename, statusText } from './model.mjs'
+import { agents, filename, nextAgent, usable } from './model.mjs'
+import { limitFor } from './limits.mjs'
+import { repeats } from './session.mjs'
 import { describeOperation, diffRecipes } from '../cad/recipe.mjs'
 import { Thumbnail } from './Viewport.jsx'
 import { Examples } from './Dialogs.jsx'
@@ -39,6 +42,7 @@ function Attachment({ project, t, select, part, disabled, compact = false }) {
         <small>
           {compact ? 'Version ' + t.version : 'STEP model'}
           {compact && t.parent ? ' · from v' + t.parent : ''}
+          {t.alternative ? ' · alternative to v' + t.alternative : ''}
         </small>
       </span>
       {selected ? <CheckCircle2 size={17} /> : <span className="badge">v{t.version}</span>}
@@ -129,6 +133,79 @@ function RecipeView({ version, compare, beforeVersion }) {
   )
 }
 
+// A request that ended without a part, with the ways to go on. The composer
+// may hold a newer prompt by now, so this shows and sends its own.
+function Notice({ notice, text, busy, picker, submit, dismiss }) {
+  const { error, interrupted, broken, handOver, limit, job } = notice
+  const { limits, provider, status, models, prefs } = picker
+  const showPrompt = interrupted || repeats(job) || text.trim() !== job.query
+  const retryAgent = job.alternative ? job.provider : provider
+  const fallback =
+    handOver && limit?.model && (job.meta.model || limit.model !== 'selected model')
+      ? models[job.provider]?.find((m) => m.id !== job.meta.model && !limitFor(limits, job.provider, m.id))
+      : null
+  const next = handOver && (nextAgent(status, job.provider, limits, Date.now(), prefs) ?? 'paste')
+  function again(changes) {
+    const { query, base, alternative, reply, repair } = job
+    submit({ query, base, alternative, reply, repair, resolved: notice.id, ...changes })
+  }
+  return (
+    <div className="errorMessage" role="alert">
+      <span>
+        {error}
+        {showPrompt && (
+          <small className="previousPrompt">
+            {job.alternative && 'Alternative to v' + job.alternative + ' · '}
+            {job.query}
+          </small>
+        )}
+        {interrupted && (
+          <button
+            className="fix"
+            disabled={busy || status[retryAgent] === 'checking'}
+            onClick={() => again({ using: retryAgent, modelChoice: job.alternative ? job.meta : undefined })}
+          >
+            <RotateCcw size={13} /> Retry with {agents[retryAgent].name}
+          </button>
+        )}
+        {broken && (
+          <button
+            className="fix"
+            disabled={busy}
+            onClick={() => again({ using: job.provider, modelChoice: job.meta, repair: broken })}
+          >
+            <RotateCcw size={13} />{' '}
+            {job.provider === 'paste'
+              ? 'Prepare a repair prompt'
+              : 'Ask ' + agents[job.provider].name + ' to fix'}
+          </button>
+        )}
+        {fallback && usable(status[job.provider]) && (
+          <button
+            className="fix"
+            disabled={busy}
+            onClick={() =>
+              again({ using: job.provider, modelChoice: { model: fallback.id, effort: job.meta.effort } })
+            }
+          >
+            Try with {fallback.name} <ArrowRight size={13} />
+          </button>
+        )}
+        {next && (
+          <button className="fix" disabled={busy} onClick={() => again({ using: next })}>
+            {next === 'paste' ? 'Continue in another AI chat' : 'Continue with ' + agents[next].name}
+            {status[next] === 'api' && ' (pay per use)'}
+            <ArrowRight size={13} />
+          </button>
+        )}
+      </span>
+      <IconButton title="Dismiss" onClick={() => dismiss(notice.id)}>
+        <X size={15} />
+      </IconButton>
+    </div>
+  )
+}
+
 export default function Chat({
   project,
   picker,
@@ -142,16 +219,17 @@ export default function Chat({
   compare,
   compareWith,
   canCompare,
+  tryAnother,
   getPart,
   tab,
   setTab,
   text,
   setText,
-  error,
-  fix,
-  next,
-  continueWith,
-  clearError,
+  notices,
+  dismiss,
+  question,
+  skipQuestion,
+  send: sendPrompt,
   openModal,
   chooseExample,
   upload,
@@ -160,11 +238,11 @@ export default function Chat({
   const log = useRef(null)
   const versions = project.turns.filter((t) => t.recipe)
   const beforeVersion = compare ? versions.find((t) => t.version === compare.before) : null
-  const hasBranch = version && version.version !== versions.at(-1)?.version
+  const hasBranch = versions.length > 0 && version?.version !== versions.at(-1)?.version
   useLayoutEffect(() => {
     if (tab === 'chat' && log.current) log.current.scrollTop = log.current.scrollHeight
     else if (log.current) log.current.scrollTop = 0
-  }, [project.id, project.turns.length, tab, run?.id, error])
+  }, [project.id, project.turns.length, tab, run?.id, notices.length])
   useLayoutEffect(() => {
     const el = inputRef.current
     if (el) {
@@ -174,7 +252,7 @@ export default function Chat({
   }, [text, inputRef])
   function send(e) {
     e.preventDefault()
-    if (text.trim() && !busy) submit()
+    if (text.trim() && !busy) sendPrompt()
   }
   return (
     <aside className="chatPanel">
@@ -219,6 +297,9 @@ export default function Chat({
             {project.turns.map((t) => (
               <article key={t.id}>
                 <div className="request">{t.request}</div>
+                {t.alternative && !t.recipe && (
+                  <small className="alternativeNote">Alternative to v{t.alternative}</small>
+                )}
                 <div className="agentLine">
                   <AgentIcon id={t.provider} size={20} />
                   <strong>{agents[t.provider].name}</strong>
@@ -227,11 +308,23 @@ export default function Chat({
                 </div>
                 <div className="reply">{t.response}</div>
                 {t.recipe && <Attachment {...{ project, t, select }} part={getPart(t)} disabled={busy} />}
+                {t.alternative && t.version === project.active && t.recipe && !compare && (
+                  <button
+                    className="compareAction"
+                    disabled={busy || !canCompare}
+                    onClick={() => compareWith(versions.find((v) => v.version === t.alternative))}
+                  >
+                    <Columns2 size={14} /> Compare with v{t.alternative}
+                  </button>
+                )}
               </article>
             ))}
             {run && (
               <article className="pending">
                 <div className="request">{run.query}</div>
+                {run.alternative && (
+                  <small className="alternativeNote">Alternative to v{run.alternative}</small>
+                )}
                 <div className="agentLine">
                   <AgentIcon id={run.provider} size={20} />
                   <strong>{agents[run.provider].name}</strong>
@@ -261,16 +354,21 @@ export default function Chat({
                   </div>
                   <p>{t.request}</p>
                   <Attachment {...{ project, t, select }} compact part={getPart(t)} disabled={busy} />
-                  {project.active !== t.version && (
-                    <button
-                      className="compareAction"
-                      disabled={busy || !canCompare}
-                      onClick={() => compareWith(t)}
-                    >
-                      <Columns2 size={14} />
-                      {compare?.before === t.version ? 'End comparison' : 'Compare with v' + project.active}
+                  <div className="versionActions">
+                    <button className="compareAction" disabled={busy} onClick={() => tryAnother(t)}>
+                      <GitFork size={14} /> Try another model
                     </button>
-                  )}
+                    {project.active && project.active !== t.version && (
+                      <button
+                        className="compareAction"
+                        disabled={busy || !canCompare}
+                        onClick={() => compareWith(t)}
+                      >
+                        <Columns2 size={14} />
+                        {compare?.before === t.version ? 'End comparison' : 'Compare with v' + project.active}
+                      </button>
+                    )}
+                  </div>
                 </section>
               ))}
           </div>
@@ -279,30 +377,20 @@ export default function Chat({
         )}
       </div>
       <div className="composerZone">
-        {error && (
-          <div className="errorMessage" role="alert">
+        {notices.map((notice) => (
+          <Notice key={notice.id} {...{ notice, text, busy, picker, submit, dismiss }} />
+        ))}
+        {question && !run && (
+          <div className="branch">
             <span>
-              {error}
-              {fix && (
-                <button className="fix" onClick={fix}>
-                  <RotateCcw size={13} /> Ask {agents[provider].name} to fix
-                </button>
-              )}
-              {next && (
-                <button className="fix" onClick={() => continueWith(next)}>
-                  {next === 'paste' ? 'Continue in another AI chat' : 'Continue with ' + agents[next].name}
-                  <ArrowRight size={13} />
-                </button>
-              )}
+              Answering {agents[question.provider].name} · alternative to v{question.alternative}
             </span>
-            <IconButton title="Dismiss" onClick={clearError}>
-              <X size={15} />
-            </IconButton>
+            <button onClick={skipQuestion}>Cancel answer</button>
           </div>
         )}
-        {hasBranch && (
+        {hasBranch && !question && (
           <div className="branch">
-            <span>Continuing from v{project.active}</span>
+            <span>{project.active ? 'Continuing from v' + project.active : 'Continuing from scratch'}</span>
             <button disabled={busy} onClick={() => select(versions.at(-1).version)}>
               View latest
             </button>
@@ -317,13 +405,15 @@ export default function Chat({
             maxLength={4000}
             aria-label="Design prompt"
             placeholder={
-              provider === 'local'
-                ? version
-                  ? 'Try “scale to 120%”…'
-                  : 'Try “100 × 70 × 8 mm plate”…'
-                : version
-                  ? 'Describe a change…'
-                  : 'Describe your part…'
+              question
+                ? 'Answer ' + agents[question.provider].name + '…'
+                : provider === 'local'
+                  ? version
+                    ? 'Try “scale to 120%”…'
+                    : 'Try “100 × 70 × 8 mm plate”…'
+                  : version
+                    ? 'Describe a change…'
+                    : 'Describe your part…'
             }
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) send(e)

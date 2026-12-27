@@ -2,7 +2,7 @@
 // packaged executable to test that instead of the source.
 import assert from 'node:assert/strict'
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { _electron } from 'playwright'
@@ -12,6 +12,7 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const dir = await mkdtemp(join(tmpdir(), 'ghostcad-desktop-'))
 const bin = join(dir, 'bin')
 await mkdir(bin)
+const windows = process.platform === 'win32'
 async function script(file, body) {
   await writeFile(file, body)
   await chmod(file, 0o755)
@@ -23,7 +24,7 @@ const shell = await script(
   `#!/bin/sh\nPATH="${bin}:/usr/bin:/bin"; export PATH; eval "$2"\n`,
 )
 await script(
-  join(bin, 'claude'),
+  join(bin, windows ? 'claude.js' : 'claude'),
   `#!${process.execPath}
 const { appendFileSync } = require('node:fs')
 const log = (line) => appendFileSync(${JSON.stringify(join(dir, 'log'))}, line + '\\n')
@@ -45,11 +46,22 @@ else {
 }
 `,
 )
-// The app also looks in the usual folders, so keep every real CLI out of reach.
-for (const name of ['codex', 'agy', 'grok', 'opencode', 'muse', 'copilot'])
-  await script(join(bin, name), '#!/bin/sh\nexit 1\n')
 // Run without a window on the screen. Set GHOSTCAD_HIDDEN=0 to watch.
-const env = { GHOSTCAD_HIDDEN: '1', ...process.env, PATH: '/usr/bin:/bin', SHELL: shell }
+const env = { GHOSTCAD_HIDDEN: '1', ...process.env }
+if (windows) {
+  // As npm installs a CLI there.
+  await writeFile(
+    join(bin, 'claude.cmd'),
+    '@ECHO off\r\nSET dp0=%~dp0\r\n"%_prog%"  "%dp0%\\claude.js" %*\r\n',
+  )
+  for (const name of Object.keys(env)) if (name.toUpperCase() === 'PATH') delete env[name]
+  env.PATH = [bin, dirname(process.execPath), join(process.env.SystemRoot, 'System32')].join(';')
+} else {
+  // The app also looks in the usual folders, so keep every real CLI out of reach.
+  for (const name of ['codex', 'agy', 'grok', 'opencode', 'muse', 'copilot'])
+    await script(join(bin, name), '#!/bin/sh\nexit 1\n')
+  Object.assign(env, { PATH: '/usr/bin:/bin', SHELL: shell })
+}
 delete env.ELECTRON_RUN_AS_NODE
 const errors = []
 async function launch() {
@@ -148,14 +160,30 @@ try {
   assert.equal(new URL(page.url()).protocol, 'ghostcad:')
   assert.equal(app.windows().length, 1)
 
-  // Stop reaches the CLI process.
+  // Stop reaches the CLI process. Windows ends it without a signal that it could log.
+  const agentId = async () =>
+    Number(
+      (await log())
+        .match(/pid (\d+)/g)
+        .pop()
+        .slice(4),
+    )
+  const alive = (pid) => {
+    try {
+      return process.kill(pid, 0)
+    } catch {
+      return false
+    }
+  }
   await click('Chat')
   await prompt.fill('take forever')
   await click('Send prompt')
   await page.getByText('Claude Code is thinking…').waitFor()
+  const first = await agentId()
   await click('Stop generation')
-  for (let i = 0; i < 40 && !(await log()).includes('stopped'); i++) await page.waitForTimeout(100)
-  assert.match(await log(), /stopped/)
+  for (let i = 0; i < 40 && alive(first); i++) await page.waitForTimeout(100)
+  assert.equal(alive(first), false)
+  if (!windows) assert.match(await log(), /stopped/)
   await page.waitForTimeout(200)
   assert.equal((await log()).split('start').length - 1, 2)
 
@@ -165,32 +193,21 @@ try {
   await prompt.fill('take forever and ignore signals')
   await click('Send prompt')
   await page.getByText('Claude Code is thinking…').waitFor()
-  const agent = Number(
-    (await log())
-      .match(/pid (\d+)/g)
-      .pop()
-      .slice(4),
-  )
+  const agent = await agentId()
   await app.evaluate(({ BrowserWindow, dialog }) => {
     dialog.showMessageBoxSync = () => 1
     BrowserWindow.getAllWindows()[0].close()
   })
   await page.waitForTimeout(200)
   assert.equal(app.windows().length, 1)
-  assert.equal(await stops(), 1)
+  assert.equal(await stops(), windows ? 0 : 1)
+  assert(alive(agent))
   await app.evaluate(({ dialog }) => {
     dialog.showMessageBoxSync = () => 0
   })
   await app.close()
-  assert.equal(await stops(), 2)
-  const alive = () => {
-    try {
-      return process.kill(agent, 0)
-    } catch {
-      return false
-    }
-  }
-  if (alive()) {
+  if (!windows) assert.equal(await stops(), 2)
+  if (alive(agent)) {
     process.kill(agent, 'SIGKILL')
     assert.fail('The agent was still running after the app had quit')
   }

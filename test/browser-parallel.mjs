@@ -73,6 +73,7 @@ try {
   await dimensions('146 × 90 × 104 mm')
   await page.getByRole('alert').getByRole('button', { name: 'Open' }).click()
   await dimensions('30 × 20 × 10 mm')
+  assert.equal(await page.locator('.modelSelect').innerText(), 'Codex')
   assert.equal(await page.getByRole('textbox', { name: 'Design prompt' }).inputValue(), '')
 
   // A failure stays with its own project and gives the prompt back.
@@ -83,6 +84,7 @@ try {
   await row('New project').getByText('Needs attention').waitFor()
   await row('New project').locator('.projectName').click()
   await page.locator('.errorMessage').getByText('Claude Code: Overloaded').waitFor()
+  assert.equal(await page.locator('.modelSelect').innerText(), 'Claude Code')
   assert.equal(await page.getByRole('textbox', { name: 'Design prompt' }).inputValue(), 'Make a spacer')
 
   // Drafts belong to their project. Deleting a project stops its agent.
@@ -107,6 +109,33 @@ try {
   assert.deepEqual(aborted, ['Make a spacer', 'Make a lid'])
   assert(!pending.has('Make a lid'), 'Stop sent the prompt again')
   assert.equal(await page.getByRole('textbox', { name: 'Design prompt' }).inputValue(), 'Make a lid')
+
+  // A reload interrupts the agent, but preserves both prompts. Nothing is
+  // sent to a subscription until the user explicitly retries.
+  await chooseAgent('Claude Code')
+  await send('Create a washer')
+  const beforeReload = await agent('Create a washer')
+  const draft = page.getByRole('textbox', { name: 'Design prompt' })
+  await draft.fill('Then add a keyway')
+  await page.waitForFunction(() =>
+    localStorage.getItem('ghostcad.composers.v1')?.includes('Then add a keyway'),
+  )
+  await page.reload()
+  await page.getByText('Nothing was resent.', { exact: false }).first().waitFor()
+  assert.equal(pending.get('Create a washer'), beforeReload)
+  assert.equal(await draft.inputValue(), 'Then add a keyway')
+  await page.waitForFunction(
+    () =>
+      !document.querySelector('.modelSelect')?.disabled &&
+      !!document.querySelector('.errorMessage .fix:enabled'),
+  )
+  pending.delete('Create a washer')
+  await click('Retry with Claude Code')
+  const restarted = await agent('Create a washer')
+  assert.equal(restarted.data.provider, 'claude')
+  restarted.resolve(block('Washer', [40, 40, 3]))
+  await dimensions('40 × 40 × 3 mm')
+  assert.equal(await draft.inputValue(), 'Then add a keyway')
   assert.deepEqual(errors, [])
   console.log('Parallel browser checks passed.')
 } finally {

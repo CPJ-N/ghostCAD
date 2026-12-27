@@ -59,9 +59,11 @@ async function standalone() {
   const inline = (js) => '<script>' + js.replaceAll('</script', '<\\/script') + '</script>'
   const bundle = html
     .replace(/<script defer.*<\/script>/g, '')
-    .replace('<link rel="stylesheet" href="./app.css">', () => '<style>' + css + '</style>')
+    .replace(/<link\s+rel="stylesheet"\s+href="\.\/app\.css"\s*\/?\s*>/, () => '<style>' + css + '</style>')
     .replace('</body>', () => inline(samples) + inline(engine) + inline(app) + credits + '</body>')
     .replaceAll('./ghost.svg', logo)
+  if (!bundle.includes('<style>') || /<(?:script|link)\b[^>]*(?:src|href)="\.\//i.test(bundle))
+    throw new Error('The standalone build still needs external assets.')
   await writeFile('dist/GhostCAD.html', bundle)
 }
 

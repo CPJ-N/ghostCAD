@@ -118,6 +118,9 @@ test('the first connected agent is the default, then an installed one, then past
     'grok',
   )
   assert.equal(firstAgent({ codex: 'signin', copilot: 'installed' }), 'copilot')
+  // An API login can cost extra, so it is never chosen over a plan.
+  assert.equal(firstAgent({ codex: 'api', copilot: 'installed' }), 'copilot')
+  assert.equal(firstAgent({ codex: 'api', claude: 'signin' }), 'codex')
   assert.equal(firstAgent({ codex: 'missing' }), 'paste')
 })
 

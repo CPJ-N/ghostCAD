@@ -19,13 +19,21 @@ export const usageLimit =
   /(rate|usage|session|weekly)[ _]limit|rate_limited|(hit|reached) your (\S+ ){0,3}limit|out of (\S+ )?(usage|credits)|quota|resource_exhausted|too many requests/i
 
 // When a plan can be used again: a time in ms, or the time as the CLI wrote it.
-const units = { h: 3600000, m: 60000, s: 1000 }
+const units = { d: 86400000, h: 3600000, m: 60000, s: 1000, ms: 1 }
 export function resetOf(text, now = Date.now()) {
-  const wait = text.match(
-    /(?:\b(?:resets|try again|retry) in |quotaResetDelay\W+)((?:\d+(?:\.\d+)?[hms])+)/i,
-  )?.[1]
-  if (wait)
-    return now + [...wait.matchAll(/([\d.]+)([hms])/g)].reduce((ms, [, n, unit]) => ms + n * units[unit], 0)
+  const prefix = /(?:\b(?:resets|try again|retry) in\s+|quotaResetDelay\W+)/i.exec(text)
+  if (prefix) {
+    const duration =
+      /\s*(\d+(?:\.\d+)?)\s*(ms|milliseconds?|d(?:ays?)?|h(?:ours?|rs?)?|m(?:in(?:ute)?s?)?|s(?:ec(?:ond)?s?)?)(?![a-z])(?:,?\s*(?:and\s+)?)?/iy
+    duration.lastIndex = prefix.index + prefix[0].length
+    let total = 0,
+      match
+    while ((match = duration.exec(text))) {
+      const unit = match[2].toLowerCase()
+      total += Number(match[1]) * units[unit === 'ms' || unit.startsWith('milli') ? 'ms' : unit[0]]
+    }
+    if (total > 0 && Number.isFinite(total)) return now + total
+  }
   return text.match(
     /\b(?:resets|try again)(?: at| on)? ((?=[^.·(\n]*\d)(?!in )[^.·(\n]{3,40}?)\s*(?:[.·(\n]|$)/i,
   )?.[1]
@@ -53,7 +61,7 @@ export function createReader(id, onProgress = () => {}, giveUp = () => {}) {
     claude(e) {
       if (e.type === 'rate_limit_event') {
         const { status, resetsAt, overageStatus = '', isUsingOverage } = e.rate_limit_info ?? {}
-        const paid = isUsingOverage || overageStatus.startsWith('allowed')
+        const paid = isUsingOverage || String(overageStatus).startsWith('allowed')
         state.resets = status === 'rejected' && !paid && resetsAt ? resetsAt * 1000 : undefined
       }
       if (e.type === 'system' && e.subtype === 'api_retry') {

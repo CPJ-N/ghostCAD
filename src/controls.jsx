@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, X, Bot, Boxes, ClipboardPaste, LoaderCircle } from 'lucide-react'
+import { Check, ChevronDown, X, Boxes, ClipboardPaste, LoaderCircle } from 'lucide-react'
 import { elapsed, runLabel } from './model.mjs'
 
 export function IconButton({ title, children, active, className = '', ...props }) {
@@ -129,72 +129,26 @@ export function RunStatus({ run }) {
   )
 }
 
+// Initials instead of logos: GhostCAD is not made or endorsed by these vendors.
+const initials = {
+  codex: 'Cx',
+  claude: 'Cl',
+  antigravity: 'Ag',
+  grok: 'Gr',
+  opencode: 'Oc',
+  muse: 'Mu',
+  copilot: 'Co',
+}
 export function AgentIcon({ id, size = 18 }) {
-  if (id === 'copilot') return <Bot size={size} />
-  if (id === 'claude')
+  // The letters come from the style sheet, so they are not part of copied text.
+  if (initials[id])
     return (
-      <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-        {Array.from({ length: 12 }, (_, i) => (
-          <path
-            key={i}
-            d="M14.7 16 14 2.3 17.6 1.5 17 16Z"
-            fill="#d87451"
-            transform={'rotate(' + i * 30 + ' 16 16)'}
-          />
-        ))}
-      </svg>
-    )
-  if (id === 'codex')
-    return (
-      <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
-        <g stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-          {Array.from({ length: 6 }, (_, i) => (
-            <path
-              key={i}
-              d="M16 10.5 24.4 15.35V20.15A7.65 7.65 0 0 1 12 26.15"
-              transform={'rotate(' + i * 60 + ' 16 16)'}
-            />
-          ))}
-        </g>
-      </svg>
-    )
-  if (id === 'antigravity')
-    return (
-      <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
-        <path
-          d="M4 27C9 25 10.5 5 16 5S23 25 28 27"
-          stroke="#3f7cf0"
-          strokeWidth="4.6"
-          strokeLinecap="round"
-        />
-        <path d="M12.3 9.200C13.2 6.5 14.4 5 16 5" stroke="#57a55a" strokeWidth="4.6" strokeLinecap="round" />
-        <path d="M16 5C17.6 5 18.8 6.5 19.7 9.2" stroke="#e8663c" strokeWidth="4.6" strokeLinecap="round" />
-      </svg>
-    )
-  if (id === 'grok')
-    return (
-      <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-        <path d="M16 2.5 28 9.300V22.700L16 29.5 4 22.700V9.300Z" fill="currentColor" />
-        <path d="M7.5 10.800H25L16.5 25.800V16Z" fill="#fff" />
-      </svg>
-    )
-  if (id === 'opencode')
-    return (
-      <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-        <path d="M6 3H26V29H6ZM11 8V24H21V8Z" fill="currentColor" fillRule="evenodd" />
-        <path d="M11 14H21V24H11Z" fill="currentColor" opacity=".35" />
-      </svg>
-    )
-  if (id === 'muse')
-    return (
-      <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
-        <path
-          d="M16 16C13 11 11 8.5 8.5 8.5 5.5 8.5 3 12.5 3 17.500S5 23.5 7.5 23.500C11 23.5 13 20.5 16 16S21 8.5 23.5 8.500C26.5 8.5 29 12.5 29 17.500S27 23.5 24.5 23.500C21 23.5 19 20.5 16 16Z"
-          stroke="#2a6df4"
-          strokeWidth="3.2"
-          strokeLinejoin="round"
-        />
-      </svg>
+      <i
+        className="agentMark"
+        data-mark={initials[id]}
+        style={{ '--size': size + 'px' }}
+        aria-hidden="true"
+      />
     )
   return id === 'paste' ? <ClipboardPaste size={size} /> : <Boxes size={size} />
 }

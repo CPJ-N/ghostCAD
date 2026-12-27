@@ -83,6 +83,7 @@ export function createHandler(port, providers = { generate, listModels, listProv
         body += chunk
         if (body.length > 128000) return send(413, { error: 'Request is too large.' })
       }
+      if (controller.signal.aborted) return
       const reply = await providers.generate(JSON.parse(body), {
         signal: controller.signal,
         onProgress: (progress) => stream({ progress }),

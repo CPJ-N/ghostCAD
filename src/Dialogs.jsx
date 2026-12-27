@@ -12,9 +12,20 @@ import {
   ArrowRight,
 } from 'lucide-react'
 import { AgentIcon, Dialog, IconButton, RunStatus } from './controls.jsx'
-import { agentIds, agents, choiceFor, effortsFor, levelName, statusText, usable } from './model.mjs'
+import {
+  agentIds,
+  agents,
+  choiceFor,
+  effortsFor,
+  levelName,
+  statusText,
+  usable,
+  nextAgent,
+  limitText,
+} from './model.mjs'
+import { limitFor } from './limits.mjs'
 import { starters } from '../cad/examples.mjs'
-import { makePrompt, parseReply } from '../cad/conversation.mjs'
+import { parseReply } from '../cad/conversation.mjs'
 import { Thumbnail } from './Viewport.jsx'
 import { fromSample } from './kernel.mjs'
 
@@ -55,7 +66,8 @@ export function Settings({ onClose, status, models, prefs, setPref, refresh, sel
     <Dialog title="Agent settings" onClose={onClose}>
       <p>
         GhostCAD uses your signed-in local CLIs. Your selected agent receives your request, recent messages
-        and the current part recipe. Your plan’s usage limits apply.
+        and the current part recipe. Your plan’s usage limits apply. An API login can cost extra for each
+        request, so GhostCAD only uses one if you have no plan for that agent.
       </p>
       <div className="settingsList">
         {agentIds.map((id) => {
@@ -110,7 +122,7 @@ export function Settings({ onClose, status, models, prefs, setPref, refresh, sel
                   )}
                 </div>
               )}
-              {state === 'ready' ? (
+              {state === 'ready' || state === 'api' ? (
                 <button className="secondary" onClick={() => select(id)}>
                   Use {agent.name}
                   <ArrowRight size={15} />
@@ -161,16 +173,192 @@ export function Settings({ onClose, status, models, prefs, setPref, refresh, sel
   )
 }
 
-export function PasteDialog({ data, onClose, submit }) {
+const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
+const delta = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2, signDisplay: 'exceptZero' })
+
+export function CompareDialog({ left, right, onClose, onChoose, disabled }) {
+  const a = left.part,
+    b = right.part
+  const rows = [
+    ...['X', 'Y', 'Z'].map((axis, i) => [axis + ' (mm)', a.dimensions[i], b.dimensions[i]]),
+    ['Area (mm²)', a.area, b.area],
+    ['Volume (cm³)', a.volume / 1000, b.volume / 1000],
+  ]
+  return (
+    <Dialog title="Compare properties" onClose={onClose} className="compareDialog">
+      <div className="compareCards">
+        {[left, right].map(({ turn, part }) => (
+          <div key={turn.id}>
+            <Thumbnail part={part} />
+            <div className="settingTitle">
+              <AgentIcon id={turn.provider} size={15} />
+              <strong>v{turn.version}</strong> {agents[turn.provider].name}
+            </div>
+            {(turn.model || turn.effort) && (
+              <small>{[turn.model, turn.effort].filter(Boolean).join(' · ')}</small>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="compareScroll">
+        <table aria-label="Part properties by version">
+          <thead>
+            <tr>
+              <th scope="col">Property</th>
+              <th scope="col">v{left.turn.version}</th>
+              <th scope="col">v{right.turn.version}</th>
+              <th scope="col">Change</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([label, before, after]) => (
+              <tr key={label}>
+                <th scope="row">{label}</th>
+                <td>{number.format(before)}</td>
+                <td>{number.format(after)}</td>
+                <td>{delta.format(after - before)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p>
+        Changes from v{left.turn.version} to v{right.turn.version} are calculated before rounding. Both
+        versions stay in your history.
+      </p>
+      <div className="dialogFoot">
+        {[left, right].map(({ turn }) => (
+          <button
+            key={turn.id}
+            className="secondary"
+            disabled={disabled}
+            onClick={() => onChoose(turn.version)}
+          >
+            Use v{turn.version}
+            <ArrowRight size={15} />
+          </button>
+        ))}
+      </div>
+    </Dialog>
+  )
+}
+
+export function AlternativeDialog({ turn, request, status, models, prefs, limits, onClose, submit, full }) {
+  const available = agentIds.filter((id) => usable(status[id]))
+  const [agent, setAgent] = useState(
+    () =>
+      nextAgent(status, turn.provider, limits, Date.now(), prefs) ??
+      available.find((id) => !limitFor(limits, id, prefs[id]?.model)) ??
+      'paste',
+  )
+  // Browsing alternatives must not change the model selected in the composer.
+  const [choices, setChoices] = useState(prefs)
+  const list = models[agent] ?? []
+  const choice = choiceFor(models[agent], choices[agent])
+  const known = list.find((m) => m.id === choice.model)
+  const levels = effortsFor(list, choice.model)
+  const update = (change) =>
+    setChoices((old) => ({ ...old, [agent]: choiceFor(models[agent], { ...choice, ...change }) }))
+  const manual = agent === 'paste'
+  const limit = limitFor(limits, agent, choice.model)
+  return (
+    <Dialog title="Try another model" onClose={onClose} className="alternativeDialog">
+      <div className="sourceVersion">
+        <div className="settingTitle">
+          <AgentIcon id={turn.provider} size={17} />
+          <strong>v{turn.version}</strong>
+          <span>{[agents[turn.provider].name, turn.model, turn.effort].filter(Boolean).join(' · ')}</span>
+        </div>
+        <p>{request}</p>
+      </div>
+      <p>
+        Start {turn.parent ? 'from v' + turn.parent : 'from scratch'} with the same request. The new part will
+        open in comparison with v{turn.version}. Your draft and model selection stay as they are.
+      </p>
+      <div className="agentOptions">
+        <div className="field agentField">
+          <label htmlFor="alternative-agent">Agent</label>
+          <select id="alternative-agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
+            {[...available, 'paste'].map((id) => (
+              <option key={id} value={id}>
+                {agents[id].name}
+              </option>
+            ))}
+          </select>
+        </div>
+        {!manual && (
+          <div className={'field' + (levels.length ? '' : ' agentField')}>
+            <label htmlFor="alternative-model">Model</label>
+            <select
+              id="alternative-model"
+              value={choice.model}
+              onChange={(e) => update({ model: e.target.value })}
+            >
+              <option value="">Default model</option>
+              {!known && choice.model && <option value={choice.model}>{choice.model}</option>}
+              {list.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                  {limitFor(limits, agent, m.id)?.model ? ' · Limit reached' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {levels.length > 0 && (
+          <div className="field">
+            <label htmlFor="alternative-level">Thinking level</label>
+            <select
+              id="alternative-level"
+              value={choice.effort}
+              onChange={(e) => update({ effort: e.target.value })}
+            >
+              {!known?.defaultEffort && <option value="">Default</option>}
+              {levels.map((level) => (
+                <option key={level} value={level}>
+                  {levelName(level)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </div>
+      {full ? (
+        <p className="warning">All agents are busy. Wait for a request to finish.</p>
+      ) : limit ? (
+        <p className="warning">Usage limit reached. {limitText(limit)}</p>
+      ) : (
+        <p>
+          {manual
+            ? 'Review and copy the prompt into your own chat.'
+            : status[agent] === 'api'
+              ? 'Sends one request with the original design context. Your API login may be charged for it.'
+              : 'Sends one request with the original design context. Your plan’s usage limits apply.'}
+        </p>
+      )}
+      <div className="dialogFoot">
+        <button className="secondary" onClick={onClose}>
+          Cancel
+        </button>
+        <button
+          className="primary"
+          disabled={full || !request.trim()}
+          onClick={() => submit({ alternative: turn.version, using: agent, modelChoice: choice })}
+        >
+          {manual ? 'Review prompt' : 'Run with ' + agents[agent].name}
+          <ArrowRight size={15} />
+        </button>
+      </div>
+    </Dialog>
+  )
+}
+
+export function PasteDialog({ prompt, onClose, submit }) {
   const [text, setText] = useState(''),
     [error, setError] = useState('')
-  const prompt = makePrompt(data)
   return (
     <Dialog title="Use another AI chat" onClose={onClose}>
-      <p>
-        Copy the instructions and current design into the AI chat you already use. Paste its JSON response
-        here.
-      </p>
+      <p>Copy the prepared design prompt into the AI chat you already use. Paste its JSON response here.</p>
       <details>
         <summary>Preview what you’ll share</summary>
         <pre>{prompt}</pre>
@@ -281,8 +469,8 @@ export function Projects({
                       {runs[p.id] ? (
                         <RunStatus run={runs[p.id]} />
                       ) : (
-                        <small className={failures[p.id]?.error ? 'warning' : ''}>
-                          {failures[p.id]?.error
+                        <small className={failures[p.id]?.length ? 'warning' : ''}>
+                          {failures[p.id]?.at(-1)?.error
                             ? 'Needs attention'
                             : (p.example ? 'Example · ' : '') +
                               p.turns.filter((t) => t.recipe).length +

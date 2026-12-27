@@ -13,6 +13,10 @@ const app = await openApp(async (data, { onProgress }) => {
     await hold
   }
   if (data.prompt === 'Break') throw new Error('Grok Build: Something went wrong')
+  if (data.model === 'opus')
+    throw Object.assign(new Error('Claude Code reached its Opus limit.'), {
+      limit: { model: 'Opus', resets },
+    })
   if (limited.has(data.provider))
     throw Object.assign(new Error('The agent reached its usage limit.'), { limit: { resets } })
   const n = requests.length
@@ -80,6 +84,48 @@ try {
   await go('Continue in another AI chat').click()
   await page.getByRole('dialog').waitFor()
   assert.equal(await draft.inputValue(), 'Round the corners')
+  await click('Cancel')
+  await draft.fill('Make the bevel 2 mm')
+  await go('Continue in another AI chat').click()
+  const dialog = page.getByRole('dialog')
+  const context = JSON.parse((await dialog.locator('pre').textContent()).split('Design input:\n').at(-1))
+  assert.equal(context.request, 'Round the corners')
+  assert.deepEqual(context.currentRecipe, [{ type: 'box', size: [35, 20, 5] }])
+  await dialog.locator('textarea').fill(
+    JSON.stringify({
+      title: 'Plate',
+      summary: 'Rounded.',
+      recipe: [{ type: 'box', size: [40, 20, 5], corner: 2 }],
+    }),
+  )
+  await click('Build part')
+  await dimensions('40 × 20 × 5 mm')
+  assert.equal(await draft.inputValue(), 'Make the bevel 2 mm')
+  assert.equal(await page.locator('.request').last().innerText(), 'Round the corners')
+
+  // Plan hints are session-only. A fresh CLI error for one model should
+  // leave the agent's other models available, including in favorites.
+  limited.clear()
+  await page.reload()
+  await dimensions('40 × 20 × 5 mm')
+  await chooseAgent('Claude Code')
+  await click('Choose model')
+  await page.locator('.modelRow .item').filter({ hasText: 'Opus' }).click()
+  await click('High')
+  await send('Drill a hole')
+  await go('Try with Sonnet').waitFor()
+  await click('Choose model')
+  assert.equal(await page.locator('.pickerRail .usedUp').count(), 0)
+  assert.equal(await page.locator('.modelLimit').count(), 1)
+  await click('Add Opus to favorites')
+  await click('Favorites')
+  assert.equal(await page.locator('.modelLimit').count(), 1)
+  await page.keyboard.press('Escape')
+  await draft.fill('Next idea')
+  await go('Try with Sonnet').click()
+  await page.locator('.agentLine').getByText('sonnet · high').waitFor()
+  assert.deepEqual([requests.at(-1).model, requests.at(-1).prompt], ['sonnet', 'Drill a hole'])
+  assert.equal(await draft.inputValue(), 'Next idea')
   assert.deepEqual(errors, [])
   console.log('Usage limit checks passed.')
 } finally {

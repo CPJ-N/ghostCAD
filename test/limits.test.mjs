@@ -6,6 +6,7 @@ import { generate } from '../server/providers.mjs'
 import { resetOf, usageLimit } from '../server/stream.mjs'
 import { readReply } from '../src/bridge.mjs'
 import { limitText, nextAgent, runLabel } from '../src/model.mjs'
+import { clearLimit, expireLimits, limitFor, recordLimit, resetTime } from '../src/limits.mjs'
 
 const signedIn = {
   claude: { code: 0, stdout: '{"loggedIn":true,"authMethod":"claude.ai"}' },
@@ -77,6 +78,10 @@ test('the reset time is found in what the CLI says', () => {
   assert.equal(resetOf('Try again at Nov 11th, 2033 3:37 PM.', now), 'Nov 11th, 2033 3:37 PM')
   assert.equal(resetOf('You have exhausted your capacity. Resets in 4m42s.', now), now + 282000)
   assert.equal(resetOf('reason:QUOTA_EXHAUSTED quotaResetDelay:1h2m3.5s', now), now + 3723500)
+  assert.equal(resetOf('Try again in 2 hours, 3 minutes and 12 seconds.', now), now + 7392000)
+  assert.equal(resetOf('Retry in 1D2H20M.', now), now + 94800000)
+  assert.equal(resetOf('Retry in 250ms', now), now + 250)
+  assert.equal(resetOf('Retry in 15 months', now), undefined)
   assert.equal(resetOf('Please try again later.', now), undefined)
   assert.equal(resetOf('Try again in a moment.', now), undefined)
   assert.equal(resetOf('No reset here', now), undefined)
@@ -99,6 +104,17 @@ test('a used-up plan is reported with its reset time', async () => {
   assert.equal(model.message, 'Claude Code reached its Opus limit.')
   assert.deepEqual(model.limit, { model: 'Opus', resets: at * 1000 })
 
+  const unnamed = await failure('antigravity', [
+    {
+      event: 'result',
+      result: {
+        status: 'ERROR',
+        error: 'RESOURCE_EXHAUSTED: You have exhausted your capacity on this model.',
+      },
+    },
+  ])
+  assert.deepEqual(unnamed.limit, { model: 'selected model' })
+
   const codex = await failure('codex', [
     { type: 'turn.failed', error: { message: "You've hit your usage limit. Try again at 3:37 PM." } },
   ])
@@ -112,6 +128,52 @@ test('a used-up plan is reported with its reset time', async () => {
   ])
   assert.equal(other.message, 'Claude Code: No such model')
   assert.equal(other.limit, undefined)
+})
+
+test('model limits leave the other models and other agents available', () => {
+  const now = new Date(2026, 10, 3, 13, 10).getTime()
+  const status = { codex: 'ready', claude: 'ready', opencode: 'installed' }
+  const limit = { model: 'Opus', resets: '3:37 PM' }
+  const scoped = recordLimit({}, 'claude', '', limit, now)
+  assert.equal(limitFor(scoped, 'claude', 'opus', now).model, 'Opus')
+  assert.equal(limitFor(scoped, 'claude', '', now).model, 'Opus')
+  assert.equal(limitFor(scoped, 'claude', 'sonnet', now), undefined)
+  assert.equal(limitFor(scoped, 'opencode', 'opus', now), undefined)
+  assert.equal(nextAgent(status, 'codex', scoped, now, { claude: { model: 'opus' } }), 'opencode')
+  assert.equal(nextAgent(status, 'codex', scoped, now, { claude: { model: 'sonnet' } }), 'claude')
+  assert.equal(nextAgent({ codex: 'installed', claude: 'ready' }, 'opencode', {}, now), 'claude')
+  const before = clearLimit(scoped, 'claude', 'sonnet', now + 1)
+  assert.deepEqual(before, scoped)
+  assert.deepEqual(clearLimit(before, 'claude', 'opus', now + 1), {})
+  const plan = recordLimit(scoped, 'claude', 'sonnet', { resets: now + 100 }, now)
+  assert.ok(limitFor(plan, 'claude', 'sonnet', now + 99))
+  assert.equal(limitFor(plan, 'claude', 'sonnet', now + 100), undefined)
+  assert.equal(limitFor(plan, 'claude', 'opus', now + 100).model, 'Opus')
+  assert.deepEqual(expireLimits(plan, now + 100), scoped)
+  assert.deepEqual(expireLimits(plan, now + 3 * 3600000), {})
+})
+
+test('a response from an older parallel request cannot lift a newer limit', () => {
+  const model = recordLimit({}, 'codex', 'gpt-big', { model: 'selected model' }, 500)
+  assert.deepEqual(clearLimit(model, 'codex', 'gpt-big', 400), model)
+  const both = recordLimit(model, 'codex', 'gpt-small', { model: 'selected model' }, 600)
+  assert.deepEqual(clearLimit(both, 'codex', 'gpt-small', 700), model)
+  const plan = recordLimit(both, 'codex', '', { resets: 2000 }, 800)
+  assert.deepEqual(clearLimit(plan, 'codex', '', 700), plan)
+})
+
+test('local CLI reset clocks expire once, including across midnight', () => {
+  const now = new Date(2026, 11, 31, 23, 30).getTime()
+  const midnight = new Date(2027, 0, 1, 0, 0).getTime()
+  assert.equal(resetTime('12:00 am', now), midnight)
+  assert.equal(resetTime('12:34am', now), midnight + 34 * 60000)
+  assert.equal(resetTime('12:34pm', now), midnight + 754 * 60000)
+  assert.equal(resetTime('23:40', now), now + 10 * 60000)
+  assert.equal(resetTime('Nov 11th, 2033 3:37 PM', now), new Date(2033, 10, 11, 15, 37).getTime())
+  assert.equal(resetTime('25:99', now), undefined)
+  assert.equal(resetTime('sometime later', now), undefined)
+  const scoped = recordLimit({}, 'codex', '', { resets: '12:00 am' }, now)
+  assert.equal(limitFor(scoped, 'codex', '', midnight), undefined)
 })
 
 test('an agent that keeps retrying says so, and stops when it is refused again and again', async () => {

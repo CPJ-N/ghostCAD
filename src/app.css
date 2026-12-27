@@ -643,6 +643,27 @@ header {
 .send svg {
   stroke-width: 2.1;
 }
+.agentMark {
+  flex-shrink: 0;
+  width: var(--size);
+  height: var(--size);
+  display: inline-grid;
+  place-items: center;
+  border-radius: 25%;
+  background: #e4e7ed;
+}
+.agentMark:before {
+  content: attr(data-mark);
+  color: #2b3240;
+  font:
+    680 calc(var(--size) * 0.53) / 1 Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Arial,
+    sans-serif;
+  letter-spacing: -0.02em;
+}
 .errorMessage,
 .branch {
   padding: 10px 12px;
@@ -660,6 +681,14 @@ header {
 .errorMessage .iconButton {
   width: 21px;
   height: 22px;
+}
+.previousPrompt {
+  display: block;
+  max-height: 5em;
+  overflow: auto;
+  margin-top: 5px;
+  color: inherit;
+  white-space: pre-wrap;
 }
 .branch {
   background: #f1f6fe;
@@ -977,6 +1006,15 @@ header {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.modelSelect > small {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: #fbf0dc;
+  color: #8a5a16;
+  font-size: 11px;
+  line-height: 17px;
+}
 .modelSelect > .lucide-chevron-down {
   color: #818895;
 }
@@ -1276,6 +1314,12 @@ dialog summary {
 }
 .state.ready {
   color: #36815b;
+}
+.state.api {
+  color: #8a5a16;
+}
+.state.api:before {
+  background: #d39a3c;
 }
 .state.ready:before {
   background: #47a476;
@@ -1671,6 +1715,9 @@ dialog summary {
 .agentLine small {
   font-size: 11.5px;
   color: #848b96;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .previousScene {
   position: absolute;
@@ -1684,9 +1731,45 @@ dialog summary {
   font-weight: 550;
   color: #3666a8;
   margin-top: 9px;
+  align-self: flex-start;
 }
 .compareAction:hover {
   text-decoration: underline;
+}
+.versionActions {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 18px;
+}
+.alternativeNote {
+  align-self: flex-end;
+  margin-top: 6px;
+}
+.sourceVersion {
+  background: #f4f6f9;
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+.sourceVersion .settingTitle span {
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sourceVersion p {
+  color: var(--ink);
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  max-height: 8em;
+}
+.alternativeDialog .agentField {
+  grid-column: 1 / -1;
+}
+.alternativeDialog .field {
+  min-width: 0;
 }
 .divider {
   position: absolute;
@@ -1739,10 +1822,61 @@ dialog summary {
 .compareTitle .iconButton svg {
   width: 15px;
 }
-@container (max-width:810px) {
+@container (max-width: 930px) {
   .compareTitle {
     top: 66px;
   }
+}
+.compareDialog {
+  width: min(510px, calc(100vw - 26px));
+}
+.compareCards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  font-size: 12.5px;
+}
+.compareCards .thumb {
+  width: 100%;
+  height: 120px;
+  margin-bottom: 9px;
+}
+.compareCards .settingTitle {
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.compareCards small {
+  overflow-wrap: anywhere;
+}
+.compareScroll {
+  overflow-x: auto;
+  margin: 16px 0 10px;
+}
+.compareScroll table {
+  width: 100%;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+.compareScroll th,
+.compareScroll td {
+  border-bottom: 1px solid var(--line);
+  padding: 8px 4px;
+}
+.compareScroll th:first-child {
+  text-align: left;
+}
+.compareScroll tbody th {
+  color: var(--muted);
+  font-weight: 450;
+}
+.compareScroll td:last-child {
+  font-weight: 550;
+}
+.compareDialog .dialogFoot button {
+  flex: 1;
 }
 @container (max-width:460px) {
   .compareTitle {
@@ -2040,4 +2174,7 @@ dialog summary {
   color: #9c431a;
   font-size: 12px;
   line-height: 1.4;
+}
+.modelRow .item .modelLimit {
+  color: #9c431a;
 }

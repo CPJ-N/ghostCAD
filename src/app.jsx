@@ -18,7 +18,15 @@ import {
   Ungroup,
 } from 'lucide-react'
 import { Dialog, IconButton, Menu, Item } from './controls.jsx'
-import { Examples, Settings, PasteDialog, Projects, Help } from './Dialogs.jsx'
+import {
+  Examples,
+  Settings,
+  PasteDialog,
+  AlternativeDialog,
+  CompareDialog,
+  Projects,
+  Help,
+} from './Dialogs.jsx'
 import Chat from './Chat.jsx'
 import { Viewport } from './Viewport.jsx'
 import {
@@ -27,15 +35,15 @@ import {
   agents,
   appendTurn,
   choiceFor,
-  contextFor,
+  designRequest,
   filename,
   finishRun,
+  openQuestion,
   firstAgent,
   limitText,
   loadPrefs,
   loadWorkspace,
   maxRuns,
-  nextAgent,
   prefsKey,
   storeKey,
   newProject,
@@ -48,10 +56,22 @@ import {
   toggleFavorite,
 } from './model.mjs'
 import { getModels, getProviders, requestPart } from './bridge.mjs'
+import {
+  agentKey,
+  bindAgent,
+  keepNotice,
+  loadAgent,
+  loadComposers,
+  openNotices,
+  repeats,
+  saveComposers,
+  sessionKey,
+} from './session.mjs'
+import { clearLimit, expireLimits, recordLimit } from './limits.mjs'
 import { fromSample, compute } from './kernel.mjs'
 import { makeVideo } from './video.mjs'
 import { separable } from '../cad/recipe.mjs'
-import { parseReply } from '../cad/conversation.mjs'
+import { makePrompt, parseReply } from '../cad/conversation.mjs'
 import './app.css'
 
 function download(blob, name) {
@@ -80,8 +100,12 @@ function App() {
   const [tab, setTab] = useState('chat')
   // Drafts, failures and running agents are keyed by project, so each
   // conversation carries on while another one is open.
-  const [drafts, setDrafts] = useState({})
-  const [failures, setFailures] = useState({})
+  const [restored] = useState(() => loadComposers(projects))
+  const [bindings, setBindings] = useState(restored.bindings)
+  const [drafts, setDrafts] = useState(restored.drafts)
+  const [failures, setFailures] = useState(restored.failures)
+  const [handoff, setHandoff] = useState(null)
+  const [retryVersion, setRetryVersion] = useState(null)
   const [runs, setRuns] = useState({})
   const [limits, setLimits] = useState({})
   const [notice, setNotice] = useState(null)
@@ -90,17 +114,21 @@ function App() {
   const [expanded, setExpanded] = useState(false)
   const [status, setStatus] = useState(() => everyAgent(localFile ? 'offline' : 'checking'))
   const [models, setModels] = useState({})
-  const [selected, setProvider] = useState(localFile ? 'local' : 'codex')
-  const [prefs, setPrefs] = useState(loadPrefs)
+  // The agent of a project without its own: the last one picked, if it still works.
+  const [picked, setPicked] = useState(loadAgent)
+  const [firstFound, setFirstFound] = useState(localFile ? 'local' : 'codex')
+  const [unanswered, setUnanswered] = useState(null)
+  const [defaults, setPrefs] = useState(loadPrefs)
   const [favorites, setFavorites] = useState(loadFavorites)
   const [saved, setSaved] = useState(true)
+  const [composersSaved, setComposersSaved] = useState(true)
   const [loading, setLoading] = useState(false)
   const [compare, setCompare] = useState(null)
   const [comparing, setComparing] = useState(false)
   const compareJob = useRef(null)
+  const readyToCompare = useRef(new Set())
   const [renderError, setRenderError] = useState('')
   const [, redraw] = useState(0)
-  const agentChosen = useRef(false)
   const parts = useRef(new Map())
   const controllers = useRef(new Map())
   const pieces = useRef(new Map())
@@ -112,8 +140,14 @@ function App() {
     canvasRef = useRef(null),
     fileRef = useRef(null)
   const text = drafts[current] || ''
-  const { error = '', repair = null, again = null } = failures[current] || {}
-  const provider = selected
+  const latestDrafts = useRef(drafts)
+  latestDrafts.current = drafts
+  const asked = openQuestion(project)
+  const question = asked?.id === unanswered ? null : asked
+  const selection = bindings[current]
+  const pickedWorks = !status[picked] || status[picked] === 'checking' || usable(status[picked])
+  const selected = selection?.provider ?? (picked && pickedWorks ? picked : firstFound)
+  const prefs = { ...defaults, ...selection?.choices }
   const run = runs[current]
   const working = Object.keys(runs).filter((id) => id !== current).length
   const busy = !!run || !!exporting || comparing
@@ -128,8 +162,22 @@ function App() {
     redraw((n) => n + 1)
   }
   const draft = (id, change) => setDrafts((old) => ({ ...old, [id]: change(old[id] || '') }))
-  const setText = (value) => draft(current, () => value)
-  const fail = (id, failure) => setFailures((old) => ({ ...old, [id]: failure }))
+  function rememberAgent(id, agent, choice, changed) {
+    setBindings((old) => ({ ...old, [id]: bindAgent(old[id], agent, choice, changed) }))
+  }
+  function setText(value) {
+    // Keep the agent this was written for. A stand-in for a missing one does not count.
+    if (!selection && usable(status[selected])) rememberAgent(current, selected, prefs[selected])
+    draft(current, () => value)
+  }
+  const setNotices = (id, change) => setFailures((old) => ({ ...old, [id]: change(old[id] ?? []) }))
+  // Report a request that ended without a part, and whether the composer holds other text.
+  function report(id, job, details) {
+    const written = (latestDrafts.current[id] || '').trim()
+    const separate = !repeats(job) && !!written && written !== job.query
+    setNotices(id, (old) => keepNotice(old, { id: job.id, job, separate, ...details }))
+    return separate
+  }
   function stopCompare() {
     compareJob.current?.abort()
     setCompare(null)
@@ -153,6 +201,13 @@ function App() {
       if (!job.signal.aborted) setComparing(false)
     }
   }
+  // A result can arrive while a different project is on screen. Wait until
+  // the new part is actually shown before opening its comparison.
+  useEffect(() => {
+    if (!part || !version?.alternative || !readyToCompare.current.delete(version.id)) return
+    const source = versions.find((t) => t.version === version.alternative)
+    if (source) compareWith(source)
+  }, [part, version?.id])
   function update(next) {
     setWorkspace((ws) => ({ ...ws, projects: ws.projects.map((p) => (p.id === next.id ? next : p)) }))
   }
@@ -161,17 +216,24 @@ function App() {
     setWorkspace((ws) => ({ ...ws, current: id }))
     setNotice(null)
     setTab('chat')
-    setModal('')
+    close()
     setExpanded(false)
   }
   function create(p = newProject()) {
-    const keep = [...Object.keys(runs), ...Object.keys(drafts).filter((id) => drafts[id].trim())]
+    const keep = [
+      ...Object.keys(runs),
+      ...Object.keys(drafts).filter((id) => drafts[id].trim()),
+      ...Object.keys(failures).filter((id) => failures[id].length),
+    ]
+    if (usable(status[selected])) rememberAgent(p.id, selected, prefs[selected])
     setWorkspace((ws) => addProject(ws, p, keep))
     open(p.id)
     requestAnimationFrame(() => inputRef.current?.focus())
   }
   function remove(id) {
     controllers.current.get(id)?.abort()
+    controllers.current.delete(id)
+    for (const clear of [setDrafts, setBindings, setFailures]) clear(({ [id]: removed, ...others }) => others)
     const remaining = projects.filter((p) => p.id !== id)
     if (!remaining.length) remaining.push(newProject())
     setWorkspace({ projects: remaining, current: id === current ? remaining[0].id : current })
@@ -184,7 +246,7 @@ function App() {
     if (!busy) {
       stopCompare()
       update({ ...project, active: v })
-      fail(current, null)
+      setNotices(current, (old) => openNotices(old))
     }
   }
   function upload() {
@@ -213,19 +275,44 @@ function App() {
     }
     document.title = project.title + ' · GhostCAD'
   }, [workspace])
+  // Store only enough to recover unsent text or an interrupted request. A
+  // progress event with no change to that snapshot needs no storage write.
+  const composers = saveComposers(projects, bindings, drafts, runs, failures)
   useEffect(() => {
     try {
-      localStorage.setItem(prefsKey, JSON.stringify(prefs))
+      localStorage.setItem(sessionKey, composers)
+      setComposersSaved(true)
+    } catch {
+      setComposersSaved(false)
+    }
+  }, [composers])
+  useEffect(() => {
+    try {
+      localStorage.setItem(prefsKey, JSON.stringify(defaults))
       localStorage.setItem(favoritesKey, JSON.stringify(favorites))
+      if (picked) localStorage.setItem(agentKey, picked)
     } catch {
       /* Storage may be unavailable. */
     }
-  }, [prefs, favorites])
+  }, [defaults, favorites, picked])
   useEffect(() => {
     if (!notice) return
     const id = setTimeout(() => setNotice(null), notice.project ? 9000 : 5000)
     return () => clearTimeout(id)
   }, [notice])
+  useEffect(() => {
+    const next = Math.min(
+      ...Object.values(limits)
+        .map((l) => l.until)
+        .filter(Number.isFinite),
+    )
+    if (!Number.isFinite(next)) return
+    const timer = setTimeout(
+      () => setLimits((old) => expireLimits(old)),
+      Math.min(2147483647, Math.max(0, next - Date.now())),
+    )
+    return () => clearTimeout(timer)
+  }, [limits])
   useEffect(() => {
     setRenderError('')
     if (!version || part) {
@@ -259,11 +346,11 @@ function App() {
     try {
       const result = await getProviders()
       setStatus(result)
-      if (!agentChosen.current) setProvider(firstAgent(result))
+      setFirstFound(firstAgent(result))
       for (const id of agentIds.filter((id) => usable(result[id]))) loadModels(id)
     } catch {
       setStatus(everyAgent('offline'))
-      if (!agentChosen.current) setProvider('local')
+      setFirstFound('local')
     }
   }
   useEffect(() => {
@@ -275,17 +362,23 @@ function App() {
       .then((list) => setModels((old) => ({ ...old, [id]: list })))
   }
   function setPref(id, change) {
-    setPrefs((old) => ({ ...old, [id]: { ...old[id], ...change } }))
+    const choice = { ...prefs[id], ...change }
+    setPrefs((old) => ({ ...old, [id]: choice }))
+    rememberAgent(current, selected, choice, id)
   }
   function choose(id, change) {
     if (status[id] && !usable(status[id])) {
       setModal('settings')
       return false
     }
-    agentChosen.current = true
-    if (id !== provider) fail(current, null)
-    setProvider(id)
-    if (change && status[id]) setPref(id, change)
+    if (id !== selected)
+      setNotices(current, (old) =>
+        old.filter((n) => n.interrupted || repeats(n.job) || n.job.query !== text.trim()),
+      )
+    setPicked(id)
+    const choice = { ...prefs[id], ...change }
+    rememberAgent(current, id, choice)
+    if (change && status[id]) setPrefs((old) => ({ ...old, [id]: choice }))
     return true
   }
   function changeProvider(id) {
@@ -293,41 +386,88 @@ function App() {
     setModal('')
     inputRef.current?.focus()
   }
-  // Hand a request that an agent could not finish to another one. It gets the
-  // same conversation and part, so nothing has to be repeated.
-  function continueWith(id) {
-    if (!choose(id)) return
-    if (id === 'paste') {
-      setText(again.query)
-      setModal('paste')
-    } else submit({ ...again, using: id })
+  function stop() {
+    if (!run) return
+    // A plain request goes back into the composer. Keep what would not fit there.
+    const written = text.trim() && text.trim() !== run.query
+    if (run.repair || (written && !repeats(run)))
+      report(
+        current,
+        { ...run, stopped: true },
+        {
+          error:
+            (run.repair ? 'Repair' : 'Request') + ' stopped.' + (written ? ' Your draft is unchanged.' : ''),
+          interrupted: true,
+        },
+      )
+    controllers.current.get(current)?.abort()
   }
-  async function submit({ pasted, query = text.trim(), repair, using: provider = selected } = {}) {
-    if (!query || busy) return
+  // What the composer sends. An open question gets its answer from there.
+  function send() {
+    if (!question) return submit()
+    const { provider, model, effort, alternative, parent } = question
+    submit({
+      using: provider,
+      modelChoice: { model, effort },
+      alternative,
+      reply: true,
+      base: parent ?? null,
+    })
+  }
+  //   using, modelChoice   another agent than the project's
+  //   base                 the version to start from, if not the one on screen
+  //   alternative          the version to try again, or whose question this answers (reply)
+  //   repair               the recipe that failed and its error
+  //   resolved             the notice that this sends again
+  async function submit({
+    pasted,
+    query: prompt = text.trim(),
+    base: from,
+    repair,
+    using,
+    alternative,
+    reply,
+    modelChoice,
+    resolved,
+  } = {}) {
+    const provider = using ?? selected
+    if ((!prompt && !alternative) || busy || controllers.current.has(current)) return
     if (status[provider] && !usable(status[provider])) {
       setModal('settings')
       return
     }
     if (Object.keys(runs).length >= maxRuns) {
-      fail(current, { error: maxRuns + ' agents are already working. Wait for one to finish or stop one.' })
+      setNotice({ text: maxRuns + ' agents are already working. Wait for one to finish or stop one.' })
       return
     }
-    const data = contextFor(project, query)
+    const source = from === undefined ? project : { ...project, active: from }
+    const { base, data } = designRequest(source, prompt, reply ? undefined : alternative)
+    const query = data.prompt
     if (repair) data.repair = repair
     if (provider === 'paste' && !pasted) {
+      try {
+        setHandoff({ query, base, repair, alternative, reply, resolved, prompt: makePrompt(data) })
+      } catch (e) {
+        setNotice({ text: e.message })
+        return
+      }
       setModal('paste')
       return
     }
     stopCompare()
     setTab('chat')
-    setModal('')
+    close()
     const id = project.id
     const local = provider === 'local' || !!pasted
-    const meta = local ? {} : choiceFor(models[provider], prefs[provider])
+    const meta = local ? {} : choiceFor(models[provider], modelChoice ?? prefs[provider])
+    if (!alternative && (selection || usable(status[provider]))) rememberAgent(id, provider, meta)
     const job = {
       id: uid(),
       project: id,
-      base: project.active,
+      base,
+      alternative,
+      reply,
+      repair,
       query,
       provider,
       meta,
@@ -337,9 +477,9 @@ function App() {
     const ctl = new AbortController()
     controllers.current.set(id, ctl)
     setRuns((old) => ({ ...old, [id]: job }))
-    draft(id, (old) => (old.trim() === query ? '' : old))
-    fail(id, null)
-    const report = (progress) =>
+    if (!repeats(job)) draft(id, (old) => (old.trim() === query ? '' : old))
+    setNotices(id, (old) => openNotices(old, { resolved, query }))
+    const track = (progress) =>
       setRuns((old) => (old[id]?.id === job.id ? { ...old, [id]: { ...old[id], progress } } : old))
     const elsewhere = () => viewing.current.project !== id
     const name = (title) => (project.title === 'New project' && title) || project.title
@@ -348,7 +488,10 @@ function App() {
       result =
         pasted ||
         (provider === 'local'
-          ? templateReply(query, version)
+          ? templateReply(
+              query,
+              versions.find((t) => t.version === base),
+            )
           : parseReply(
               JSON.stringify(
                 await requestPart(
@@ -359,21 +502,22 @@ function App() {
                     ...(meta.effort ? { effort: meta.effort } : {}),
                   },
                   ctl.signal,
-                  report,
+                  track,
                 ),
               ),
             ))
-      if (ctl.signal.aborted) return
+      ctl.signal.throwIfAborted()
       if (result.recipe) {
-        report({ phase: 'building' })
+        track({ phase: 'building' })
         const mesh = result.sample
           ? fromSample(result.sample)
           : await compute(result.recipe, null, ctl.signal)
-        if (ctl.signal.aborted) return
+        ctl.signal.throwIfAborted()
         remember(job.id, mesh)
+        if (alternative) readyToCompare.current.add(job.id)
       }
       setWorkspace((ws) => finishRun(ws, job, result))
-      if (!local) setLimits(({ [provider]: over, ...others }) => others)
+      if (!local) setLimits((old) => clearLimit(old, provider, meta.model, job.started))
       if (elsewhere())
         setNotice({
           text: result.question
@@ -384,18 +528,24 @@ function App() {
     } catch (e) {
       if (!ctl.signal.aborted) {
         // A limit on one model leaves the agent's other models.
-        if (e.limit && !e.limit.model) setLimits((old) => ({ ...old, [provider]: e.limit }))
-        fail(id, {
-          error: [e.message, e.limit && limitText(e.limit)].filter(Boolean).join(' '),
-          again: !result && status[provider] ? { query, repair, from: provider } : null,
-          repair:
-            result?.recipe && status[provider]
-              ? { recipe: result.recipe, error: e.message.slice(0, 500), query }
-              : null,
-        })
+        if (e.limit) setLimits((old) => recordLimit(old, provider, meta.model, e.limit))
+        report(
+          id,
+          { ...job, failed: true },
+          {
+            error: [e.message, e.limit && limitText(e.limit)].filter(Boolean).join(' '),
+            limit: e.limit,
+            // Another agent can take over what this one could not finish.
+            handOver: !result && !!status[provider],
+            broken:
+              result?.recipe && provider !== 'local'
+                ? { recipe: result.recipe, error: e.message.slice(0, 500) }
+                : null,
+          },
+        )
         if (elsewhere()) setNotice({ text: name(result?.title) + ': ' + e.message, project: id })
       }
-      draft(id, (old) => old || query)
+      if (!repeats(job) && controllers.current.get(id) === ctl) draft(id, (old) => old || query)
     } finally {
       if (controllers.current.get(id) === ctl) controllers.current.delete(id)
       setRuns((old) => {
@@ -409,7 +559,7 @@ function App() {
     const result = templateReply(s.prompt)
     const next = appendTurn(newProject(), s.prompt, 'local', result)
     create(next)
-    if (!usable(status[provider])) changeProvider('local')
+    if (selected === 'paste') rememberAgent(next.id, 'local')
   }
   // The bodies of a version, for the exploded view. Built once, when needed.
   function getPieces({ id, recipe }) {
@@ -472,7 +622,11 @@ function App() {
       setExporting('')
     }
   }
-  const close = () => setModal('')
+  const close = () => {
+    setModal('')
+    setHandoff(null)
+    setRetryVersion(null)
+  }
   const empty = version ? (
     <div className="emptyView">
       <p>{renderError}</p>
@@ -551,11 +705,13 @@ function App() {
             </button>
           )}
           <span
-            className={'saveState ' + (saved ? '' : 'failed')}
-            title={saved ? 'Stored on this computer' : 'Storage is unavailable. Export a backup.'}
+            className={'saveState ' + (saved && composersSaved ? '' : 'failed')}
+            title={
+              saved && composersSaved ? 'Stored on this computer' : 'Storage is unavailable. Export a backup.'
+            }
           >
-            {saved ? <i /> : <TriangleAlert size={15} />}
-            {saved ? 'Saved locally' : 'Session only'}
+            {saved && composersSaved ? <i /> : <TriangleAlert size={15} />}
+            {saved && composersSaved ? 'Saved locally' : 'Session only'}
           </span>
           <Menu
             label="Export"
@@ -606,7 +762,7 @@ function App() {
           {...{
             project,
             version,
-            provider,
+            provider: selected,
             submit,
             busy,
             run,
@@ -616,7 +772,10 @@ function App() {
             setTab,
             text,
             setText,
-            error,
+            notices: failures[current] ?? [],
+            question,
+            send,
+            stop,
             chooseExample,
             upload,
             inputRef,
@@ -624,7 +783,7 @@ function App() {
             compareWith,
           }}
           picker={{
-            provider,
+            provider: selected,
             status,
             models,
             prefs,
@@ -636,12 +795,13 @@ function App() {
             connect: () => setModal('settings'),
           }}
           canCompare={!!part}
-          fix={repair && repair.query === text.trim() ? () => submit({ repair }) : null}
-          next={again && (nextAgent(status, again.from, limits) ?? 'paste')}
-          continueWith={continueWith}
-          clearError={() => fail(current, null)}
+          tryAnother={(turn) => {
+            setRetryVersion(turn)
+            setModal('alternative')
+          }}
+          dismiss={(id) => setNotices(current, (old) => old.filter((n) => n.id !== id))}
+          skipQuestion={() => setUnanswered(question.id)}
           openModal={setModal}
-          stop={() => controllers.current.get(current)?.abort()}
         />
       )}
       <Viewport
@@ -653,6 +813,7 @@ function App() {
         toggleExpand={() => setExpanded(!expanded)}
         busy={exporting || (loading || comparing ? 'Building preview…' : '')}
         onHelp={() => setModal('help')}
+        onCompareDetails={() => setModal('compare')}
       />
       {notice && (
         <div className="toast" role="alert">
@@ -666,11 +827,32 @@ function App() {
       {modal === 'settings' && (
         <Settings onClose={close} {...{ status, models, prefs, setPref, refresh }} select={changeProvider} />
       )}
-      {modal === 'paste' && (
+      {modal === 'alternative' && retryVersion && (
+        <AlternativeDialog
+          turn={retryVersion}
+          onClose={close}
+          request={designRequest(project, '', retryVersion.version).data.prompt}
+          {...{ status, models, prefs, limits, submit }}
+          full={Object.keys(runs).length >= maxRuns}
+        />
+      )}
+      {modal === 'compare' && compare && part && (
+        <CompareDialog
+          left={{ turn: versions.find((t) => t.version === compare.before), part: compare.part }}
+          right={{ turn: version, part }}
+          onClose={close}
+          onChoose={(v) => {
+            select(v)
+            close()
+          }}
+          disabled={busy}
+        />
+      )}
+      {modal === 'paste' && handoff && (
         <PasteDialog
           onClose={close}
-          data={contextFor(project, text)}
-          submit={(pasted) => submit({ pasted })}
+          prompt={handoff.prompt}
+          submit={(pasted) => submit({ ...handoff, using: 'paste', pasted })}
         />
       )}
       {modal === 'projects' && (
