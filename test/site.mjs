@@ -36,9 +36,12 @@ try {
     if (width === 390) {
       await page.click('#menu')
       await page.click('nav a[href="#examples"]')
-      await page.waitForFunction(() =>
-        [...document.querySelectorAll('[data-part]')].every((c) => c.width !== 300),
-      )
+      // Each example is drawn when it comes near the screen.
+      for (const key of ['flange', 'plate', 'enclosure']) {
+        const example = page.locator('[data-part="' + key + '"]')
+        await example.scrollIntoViewIfNeeded()
+        await page.waitForFunction((c) => c.width !== 300, await example.elementHandle(), { timeout: 5000 })
+      }
       await page.click('footer .brand')
     }
   }
@@ -49,6 +52,33 @@ try {
     await page.click('[data-mode="' + mode + '"]')
     assert.equal(await page.locator('.controls [aria-pressed=true]').getAttribute('data-mode'), mode)
   }
+  // The part follows the text, in both directions.
+  const hash = () =>
+    page.evaluate(() => {
+      const c = document.querySelector('#stage')
+      const { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height)
+      return data.reduce((sum, v, i) => (sum * 31 + v * (i % 7)) % 1000003, 0)
+    })
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
+  const pictures = []
+  for (const [index, label] of [
+    [0, 'Version 1'],
+    [1, 'Version 2'],
+    [2, 'Version 2, X-ray'],
+    [3, 'Version 2, 146 × 90 × 104 mm'],
+    [0, 'Version 1'],
+  ]) {
+    await page
+      .locator('[data-stage="' + index + '"]')
+      .evaluate((step) => step.scrollIntoView({ block: 'center' }))
+    await page.waitForFunction((text) => document.querySelector('#state').textContent === text, label)
+    const { top, bottom } = await page.locator('#stage').evaluate((c) => c.getBoundingClientRect().toJSON())
+    assert(top >= 0 && bottom <= 900, 'The part is out of view at step ' + index)
+    pictures.push(await hash())
+  }
+  assert.equal(new Set(pictures).size, 4)
+  assert.equal(pictures[0], pictures[4])
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: null })
   const files = await page.locator('a[download]').evaluateAll((links) => links.map((l) => l.href))
   assert.equal(files.length, 4)
   for (const href of files) {

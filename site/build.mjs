@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import * as icons from 'lucide-react'
 import { buildApp } from '../server/build.mjs'
 import { starters } from '../cad/examples.mjs'
-import { buildPart, exportPart } from '../cad/engine.mjs'
+import { buildPart, exportPart, inspect } from '../cad/engine.mjs'
 
 // The demo uses the same assets as the local app. Keep server code and any
 // unrelated files in dist/ out of the Pages artifact.
@@ -28,6 +28,7 @@ const notices = await Promise.all(
     'LICENSE',
     'THIRD_PARTY_NOTICES.txt',
     'site/assets/geist-license.txt',
+    'site/assets/barlow-license.txt',
     'site/assets/icons-license.txt',
   ].map((file) => readFile(file, 'utf8')),
 )
@@ -44,13 +45,16 @@ await build({
 })
 const cards = []
 for (const { key, title, prompt, make } of starters) {
-  const step = exportPart(buildPart(make()), 'step')
+  const part = buildPart(make())
+  const size = inspect(part).dimensions.map((v) => +v.toFixed(1))
+  const step = exportPart(part, 'step')
   await writeFile(out + '/' + key + '.step', new Uint8Array(await step.arrayBuffer()))
   if (key === 'mount') continue
   cards.push(`<article>
-    <canvas aria-label="${title}" role="img" data-part="${key}"></canvas>
+    <div><canvas aria-label="${title}" role="img" data-part="${key}"></canvas></div>
     <h3>${title}</h3><p>“${prompt}”</p>
-    <a href="./${key}.step" download aria-label="Download ${title} STEP">{{Download}} Download STEP</a>
+    <footer><span>${size.join(' × ')} mm</span>
+    <a href="./${key}.step" download aria-label="Download ${title} STEP">{{Download}} STEP</a></footer>
   </article>`)
 }
 const html = (await readFile('site/index.html', 'utf8'))

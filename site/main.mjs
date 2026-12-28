@@ -18,13 +18,13 @@ function draw(canvas, part, view, options, scale) {
 }
 
 // Project the edges of the base in the same coordinate system as the solid.
-function dimensions({ ctx, proj }) {
+function dimensions({ ctx, proj }, canvas = model) {
   const unit = ctx.canvas.width / 620
   ctx.scale(unit, unit)
-  const style = getComputedStyle(model)
+  const style = getComputedStyle(canvas)
   ctx.fillStyle = ctx.strokeStyle = style.getPropertyValue('--accent').trim()
-  const size = Math.max(15, (11 * 620) / model.clientWidth)
-  ctx.font = size + 'px ui-monospace, monospace'
+  const size = Math.max(14, (12 * 620) / canvas.clientWidth)
+  ctx.font = '500 ' + size + 'px Barlow, sans-serif'
   ctx.textBaseline = 'middle'
   ctx.textAlign = 'center'
   const point = (...args) => proj.point(...args).map((value) => value / unit)
@@ -126,19 +126,122 @@ for (const button of modes)
     render()
   }
 new ResizeObserver(render).observe(model)
+
+// The same part through the design conversation. Each stage is drawn once, then
+// a wipe reveals the next one, like the version comparison in the app.
+const stage = document.querySelector('#stage')
+const state = document.querySelector('#state')
+const steps = document.querySelectorAll('[data-stage]')
+const stages = [
+  { part: 'original', mode: 'Shaded', label: 'Version 1' },
+  { part: 'mount', mode: 'Shaded', label: 'Version 2' },
+  { part: 'mount', mode: 'X-ray', label: 'Version 2, X-ray' },
+  { part: 'mount', mode: 'Drawing', label: 'Version 2, 146 × 90 × 104 mm' },
+]
+const still = matchMedia('(prefers-reduced-motion: reduce)')
+let layers = []
+let current = 0
+let wipe
+function layer(index) {
+  if (!layers[index]) {
+    const canvas = document.createElement('canvas')
+    const { part, mode } = stages[index]
+    // Only elements on the page have a size, so give this one the size of the stage.
+    for (const side of ['clientWidth', 'clientHeight'])
+      Object.defineProperty(canvas, side, { value: stage[side] })
+    const options = { mode, dark: true, color: 'Silver', fill: 0.79 }
+    const view = draw(canvas, fromSample(part), defaultCamera, options, 2)
+    // An X-ray is translucent. Draw it over itself so that it stands out from the page.
+    if (mode === 'X-ray') view.ctx.drawImage(canvas, 0, 0)
+    if (index === 3) dimensions(view, stage)
+    layers[index] = canvas
+  }
+  return layers[index]
+}
+function show(next, animate) {
+  cancelAnimationFrame(wipe)
+  const from = layer(current)
+  const to = layer(next)
+  // Scrolling back wipes in the other direction.
+  const back = next < current
+  current = next
+  state.textContent = stages[next].label
+  for (const step of steps) step.classList.toggle('on', +step.dataset.stage === next)
+  const { width, height } = to
+  stage.width = width
+  stage.height = height
+  const ctx = stage.getContext('2d')
+  const start = performance.now()
+  const tick = (now) => {
+    const t = animate && !still.matches ? Math.min(1, Math.max(0, now - start) / 700) : 1
+    const eased = 1 - (1 - t) ** 3
+    const x = Math.round(width * (back ? 1 - eased : eased))
+    const [left, right] = back ? [from, to] : [to, from]
+    ctx.clearRect(0, 0, width, height)
+    if (x > 0) ctx.drawImage(left, 0, 0, x, height, 0, 0, x, height)
+    if (x < width) ctx.drawImage(right, x, 0, width - x, height, x, 0, width - x, height)
+    if (t === 1) return
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(x - 1, 0, 2, height)
+    wipe = requestAnimationFrame(tick)
+  }
+  tick(start)
+}
+let near = false
+const progress = new IntersectionObserver(
+  (entries) => {
+    for (const { isIntersecting, target } of entries)
+      if (isIntersecting && +target.dataset.stage !== current) show(+target.dataset.stage, true)
+  },
+  { rootMargin: '-60% 0px -39% 0px' },
+)
+new IntersectionObserver(
+  ([{ isIntersecting }], observer) => {
+    if (!isIntersecting) return
+    observer.disconnect()
+    near = true
+    show(current)
+    for (const step of steps) progress.observe(step)
+  },
+  { rootMargin: '400px' },
+).observe(stage)
+new ResizeObserver(() => {
+  layers = []
+  if (near) show(current)
+}).observe(stage)
+
+// Example parts turn into line drawings while they are pointed at.
+const seen = new Set()
+function drawExample(canvas, mode = 'Shaded') {
+  if (!seen.has(canvas)) return
+  const view = { ...defaultCamera, pitch: 0.62 }
+  draw(canvas, fromSample(canvas.dataset.part), view, { mode, dark: true, color: 'Silver', fill: 0.74 }, 2)
+}
 const gallery = new IntersectionObserver(
   (entries) => {
     for (const { isIntersecting, target } of entries) {
       if (!isIntersecting) continue
-      const key = target.dataset.part
-      const color = key === 'plate' ? 'Graphite' : 'Silver'
-      draw(target, fromSample(key), { ...defaultCamera, pitch: 0.62 }, { color, fill: 0.73 }, 2)
+      seen.add(target)
+      drawExample(target)
       gallery.unobserve(target)
     }
   },
   { rootMargin: '300px' },
 )
-document.querySelectorAll('[data-part]').forEach((canvas) => gallery.observe(canvas))
+const resized = new ResizeObserver((entries) => entries.forEach(({ target }) => drawExample(target)))
+for (const canvas of document.querySelectorAll('[data-part]')) {
+  gallery.observe(canvas)
+  resized.observe(canvas)
+  const card = canvas.closest('article')
+  card.onpointerenter = (e) => e.pointerType === 'mouse' && drawExample(canvas, 'Drawing')
+  card.onpointerleave = (e) => e.pointerType === 'mouse' && drawExample(canvas)
+}
+// Dimension text is part of the picture, so draw it again in the right typeface.
+document.fonts.load('500 16px Barlow').then(() => {
+  render()
+  layers = []
+  if (near) show(current)
+})
 
 const menu = document.querySelector('#menu')
 const nav = document.querySelector('#nav')

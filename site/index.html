@@ -13,6 +13,7 @@
     <meta property="og:image" content="https://cpj-n.github.io/ghostCAD/motor-mount.png" />
     <link rel="icon" href="./ghost.svg" />
     <link rel="preload" href="./assets/geist.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="./assets/barlow-600.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="./style.css" />
     <script defer src="./demo/samples.js"></script>
     <script defer src="./main.js"></script>
@@ -36,50 +37,37 @@
     <main>
       <section class="wrap hero">
         <div class="intro">
-          <div class="eyebrow"><span></span> Open source <b>/</b> MIT License</div>
-          <h1>Your AI agents.<br /><em>Real CAD parts.</em></h1>
+          <h1>Your AI agents.<br />Real CAD parts.</h1>
           <p>
             Describe a part, refine it in 3D, and export STEP or STL. Use the AI subscriptions you already
             have, all in one workspace.
           </p>
           <div class="actions">
-            <a class="button primary" href="#install">Get started {{ArrowRight}}</a>
-            <a class="button" href="./demo/index.html">{{Box}} Try in browser</a>
+            <a class="button primary" href="#install">Get started</a>
+            <a class="button" href="./demo/index.html">Try in browser</a>
           </div>
-          <small>Free for macOS, Windows, and Linux</small>
+          <small>Free and open source for macOS, Windows, and Linux</small>
         </div>
         <figure aria-label="Interactive motor mount">
-          <div class="viewport">
-            <canvas
-              id="model"
-              tabindex="0"
-              aria-label="Motor mount. Drag or use the arrow keys to rotate. Press Home to reset."
-            ></canvas>
-            <div class="cross tl"></div>
-            <div class="cross tr"></div>
-            <div class="cross bl"></div>
-            <div class="cross br"></div>
-          </div>
+          <canvas
+            id="model"
+            tabindex="0"
+            aria-label="Motor mount. Drag or use the arrow keys to rotate. Press Home to reset."
+          ></canvas>
           <figcaption>
-            <span>{{Rotate3D}} Drag to rotate</span>
             <div class="controls" role="group" aria-label="Display mode">
-              <button aria-pressed="true" data-mode="Shaded" title="Shaded" aria-label="Shaded">
-                {{Box}}
-              </button>
-              <button aria-pressed="false" data-mode="Drawing" title="Drawing" aria-label="Drawing">
-                {{DraftingCompass}}
-              </button>
-              <button aria-pressed="false" data-mode="X-ray" title="X-ray" aria-label="X-ray">
-                {{ScanLine}}
-              </button>
-              <button id="reset" title="Reset view" aria-label="Reset view">{{RotateCcw}}</button>
+              <button aria-pressed="true" data-mode="Shaded">Shaded</button>
+              <button aria-pressed="false" data-mode="Drawing">Drawing</button>
+              <button aria-pressed="false" data-mode="X-ray">X-ray</button>
             </div>
+            <button id="reset" title="Reset view" aria-label="Reset view">{{RotateCcw}}</button>
+            <span>Drag to rotate</span>
           </figcaption>
         </figure>
       </section>
       <div class="agents">
         <div class="wrap">
-          <div class="label">Works with</div>
+          <p>Works with</p>
           <span><img alt="" src="./assets/codex.svg" />Codex</span>
           <span><img alt="" src="./assets/claude.svg" />Claude Code</span>
           <span><img alt="" src="./assets/githubcopilot.svg" />GitHub Copilot</span>
@@ -90,47 +78,90 @@
         </div>
       </div>
       <section class="wrap block" id="workflow">
-        <div class="label">How it works</div>
-        <h2>From a prompt to a part.</h2>
-        <div class="columns steps">
-          <article>
-            <div class="step">{{MessageSquareText}} 01</div>
-            <h3>Describe the geometry</h3>
-            <p>
-              Tell an agent what needs to fit. Start with a motor mount, a 40 mm bore, and four slots for the
-              base bolts.
-            </p>
-          </article>
-          <article>
-            <div class="step">{{GitBranch}} 02</div>
-            <h3>Refine it together</h3>
-            <p>
-              Switch agents to add support ribs or change a dimension yourself. Compare both versions side by
-              side in 3D.
-            </p>
-          </article>
-          <article>
-            <div class="step">{{Box}} 03</div>
-            <h3>Take the solid with you</h3>
-            <p>
-              Inspect a cross-section and check the dimensions. Export a STEP solid for another CAD tool or an
-              STL mesh for your slicer.
-            </p>
-            <a href="./mount.step" download>{{Download}} Download motor mount</a>
-          </article>
+        <h2>From a prompt to a part</h2>
+        <div class="build">
+          <div class="stage">
+            <canvas id="stage" role="img" aria-label="The motor mount at each step of the design"></canvas>
+            <p id="state">Version 1</p>
+          </div>
+          <ol class="steps">
+            <li data-stage="0" class="on">
+              <h3>Describe the part</h3>
+              <blockquote>
+                Design a motor mount with a 40 mm center bore and four mounting slots in the base.
+              </blockquote>
+              <p>
+                The agent plans the geometry. GhostCAD builds it into a solid on your computer and checks the
+                result.
+              </p>
+            </li>
+            <li data-stage="1">
+              <h3>Change it with any agent</h3>
+              <blockquote>Add support ribs and six bolt holes around the bore.</blockquote>
+              <ul aria-label="Steps added">
+                <li>Left rib</li>
+                <li>Right rib</li>
+                <li>Bolt hole × 6</li>
+                <li>Counterbore × 6</li>
+              </ul>
+              <p>
+                Start with Claude Code and hand over to Codex. Each change becomes a new version, so you can
+                always go back.
+              </p>
+            </li>
+            <li data-stage="2">
+              <h3>Look inside</h3>
+              <p>
+                See through the part with X-ray, cut a section, or measure between two points. To fix a
+                dimension, edit the step yourself. That uses no AI.
+              </p>
+            </li>
+            <li data-stage="3">
+              <h3>Take the solid with you</h3>
+              <p>Export STEP for your other CAD tools or STL for your slicer.</p>
+              <a class="button" href="./mount.step" download>{{Download}} Download this part (STEP)</a>
+            </li>
+          </ol>
         </div>
       </section>
-      <section class="band" id="examples">
-        <div class="wrap block">
-          <div class="label">Examples</div>
-          <h2>Built with GhostCAD.</h2>
-          <div class="columns examples"><!-- examples --></div>
-        </div>
+      <section class="wrap block" id="app">
+        <h2>All your agents in one workspace</h2>
+        <img
+          class="shot"
+          src="./assets/app.jpg"
+          width="2732"
+          height="1640"
+          loading="lazy"
+          alt="The GhostCAD app. A conversation with Claude Code and Codex on the left, and the motor mount they made in 3D on the right."
+        />
+        <dl>
+          <div>
+            <dt>Run up to four at once</dt>
+            <dd>
+              Send a request in one project and start the next. Each project remembers its agent and model.
+            </dd>
+          </div>
+          <div>
+            <dt>Compare two models</dt>
+            <dd>Give a second model the same request, then drag a divider across both parts.</dd>
+          </div>
+          <div>
+            <dt>Continue when a plan runs out</dt>
+            <dd>Pass the request to another agent, along with the part and the conversation so far.</dd>
+          </div>
+          <div>
+            <dt>Edit every step by hand</dt>
+            <dd>A part is a list of named steps. Resize a hole or turn off a rib, and the part rebuilds.</dd>
+          </div>
+        </dl>
+      </section>
+      <section class="wrap block" id="examples">
+        <h2>One sentence each</h2>
+        <div class="examples"><!-- examples --></div>
       </section>
       <section class="wrap block split" id="install">
         <div>
-          <div class="label">Get started</div>
-          <h2>Run GhostCAD locally.</h2>
+          <h2>Run it on your computer</h2>
           <p>
             Install <a href="https://git-scm.com/downloads">Git</a> and
             <a href="https://nodejs.org/">Node.js 22.13+</a>, then run these commands in a terminal.
@@ -144,8 +175,8 @@
         </div>
         <div class="terminal">
           <div>
-            <button data-command="desktop" aria-pressed="true">{{Monitor}} Desktop</button>
-            <button data-command="dev" aria-pressed="false">{{Globe}} Local browser</button>
+            <button data-command="desktop" aria-pressed="true">Desktop</button>
+            <button data-command="dev" aria-pressed="false">Local browser</button>
             <button id="copy" aria-label="Copy commands">
               {{Copy}} <span aria-live="polite">Copy</span>
             </button>
@@ -159,8 +190,7 @@ npm run <span id="command">desktop</span></code></pre>
       </section>
       <section class="wrap block split" id="faq">
         <div>
-          <div class="label">FAQ</div>
-          <h2>Common questions.</h2>
+          <h2>Questions</h2>
         </div>
         <div>
           <details>
