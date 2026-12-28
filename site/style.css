@@ -50,7 +50,7 @@
 * {
   box-sizing: border-box;
 }
-/* The light behind a part may reach past the page. Clip keeps sticky elements working. */
+/* Clip, unlike hidden, keeps sticky elements working. */
 main {
   overflow-x: clip;
 }
@@ -96,9 +96,10 @@ summary {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
+/* These logos have a single color. The others bring their own. */
 .brand img,
 .repo img,
-.agents img {
+.agents .mono {
   filter: invert(1) grayscale(1);
 }
 .wrap {
@@ -269,15 +270,6 @@ figure {
   position: relative;
   min-width: 0;
   margin-right: -5%;
-}
-/* A work light behind the part, so that its dark side keeps an edge. */
-figure:before,
-.stage:before {
-  content: '';
-  position: absolute;
-  inset: -14% -8% -4%;
-  background: radial-gradient(closest-side, #38383b, #1f1f2100);
-  pointer-events: none;
 }
 #model,
 #stage {
@@ -610,9 +602,6 @@ body > footer .brand {
     margin-inline: -5.6%;
     padding: 12px 5.6% 14px;
     border-bottom: 1px solid var(--line);
-  }
-  .stage:before {
-    inset: 0;
   }
   #stage {
     width: min(100%, 50svh);
