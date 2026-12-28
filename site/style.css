@@ -319,12 +319,9 @@ figcaption {
 }
 
 /* Agents */
-.agents {
-  border-block: 1px solid var(--line);
-}
 .agents .wrap {
   justify-content: space-between;
-  padding-block: 27px;
+  padding-block: 28px;
   gap: 16px 28px;
   flex-wrap: wrap;
 }
