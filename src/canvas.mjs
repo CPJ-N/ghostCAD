@@ -24,10 +24,10 @@ function grid(ctx, w, h, proj, part, ratio) {
   const y = Math.round((center[1] + proj.z.y * off) / step) * step
   ctx.save()
   const fade = ctx.createLinearGradient(0, 0, 0, h)
-  fade.addColorStop(0, 'rgba(118,134,155,0.018)')
-  fade.addColorStop(0.26, 'rgba(118,134,155,0.125)')
-  fade.addColorStop(0.72, 'rgba(118,134,155,0.19)')
-  fade.addColorStop(1, 'rgba(118,134,155,0.08)')
+  fade.addColorStop(0, 'rgba(134,134,134,0.018)')
+  fade.addColorStop(0.26, 'rgba(134,134,134,0.125)')
+  fade.addColorStop(0.72, 'rgba(134,134,134,0.19)')
+  fade.addColorStop(1, 'rgba(134,134,134,0.08)')
   ctx.strokeStyle = fade
   ctx.lineWidth = ratio * 0.8
   ctx.beginPath()
@@ -54,7 +54,7 @@ function hull(points) {
   return half(points).concat(half(points.reverse()))
 }
 
-function shadow(ctx, part, proj, ratio, quick) {
+function shadow(ctx, part, proj, ratio, quick, dark) {
   if (proj.z.z < 0.02) return
   const v = part.vertices
   const base = part.center[2] - part.dimensions[2] / 2
@@ -70,18 +70,18 @@ function shadow(ctx, part, proj, ratio, quick) {
   if (!quick) {
     ctx.filter = 'blur(' + Math.round(14 * ratio) + 'px)'
     ctx.translate(8 * ratio, 10 * ratio)
-    ctx.fillStyle = 'rgba(41,62,91,0.23)'
+    ctx.fillStyle = dark ? 'rgba(0,0,0,0.45)' : 'rgba(41,62,91,0.23)'
     ctx.fill()
     ctx.translate(-8 * ratio, -10 * ratio)
   }
   ctx.filter = 'blur(' + Math.round(3 * ratio) + 'px)'
-  ctx.fillStyle = 'rgba(33,52,76,0.20)'
+  ctx.fillStyle = dark ? 'rgba(0,0,0,0.32)' : 'rgba(33,52,76,0.20)'
   ctx.fill()
   ctx.restore()
 }
 
 // Inner and hidden edges stay visible through an X-ray.
-function xrayEdges(ctx, part, proj, ratio, section) {
+function xrayEdges(ctx, part, proj, ratio, section, dark) {
   const axis = 'XYZ'.indexOf(section?.axis)
   const cutAt = section && part.center[axis] + (section.position - 0.5) * part.dimensions[axis]
   ctx.save()
@@ -92,7 +92,7 @@ function xrayEdges(ctx, part, proj, ratio, section) {
   }
   ctx.lineWidth = ratio * 0.9
   ctx.lineCap = 'round'
-  ctx.strokeStyle = 'rgba(16,33,64,0.5)'
+  ctx.strokeStyle = dark ? 'rgba(255,255,255,0.65)' : 'rgba(25,25,25,0.5)'
   ctx.stroke()
   ctx.restore()
 }
@@ -117,20 +117,21 @@ export function paint(canvas, part, camera = defaultCamera, options = {}) {
   ctx.clearRect(0, 0, width, height)
   if (!options.thumbnail) {
     const bg = ctx.createLinearGradient(0, 0, 0, height)
-    bg.addColorStop(0, '#f7f8fa')
-    bg.addColorStop(1, '#f0f2f5')
+    bg.addColorStop(0, options.dark ? '#202022' : '#f7f8fa')
+    bg.addColorStop(1, options.dark ? '#141415' : '#f0f2f5')
     ctx.fillStyle = bg
     ctx.fillRect(0, 0, width, height)
     if (options.grid) grid(ctx, width, height, proj, camera.frame || part, ratio)
     // Light passes through, and a dark shadow behind would hide the inside.
     ctx.globalAlpha = 1 - 0.75 * xray
-    shadow(ctx, part, proj, ratio, options.quick)
+    shadow(ctx, part, proj, ratio, options.quick, options.dark)
     ctx.globalAlpha = 1
   }
   for (const layer of layers) {
     ctx.globalAlpha = layer.alpha
     ctx.drawImage(layer.canvas, 0, 0)
-    if (layer.mode === 'X-ray' && !options.thumbnail) xrayEdges(ctx, part, proj, ratio, options.section)
+    if (layer.mode === 'X-ray' && !options.thumbnail)
+      xrayEdges(ctx, part, proj, ratio, options.section, options.dark)
   }
   ctx.globalAlpha = 1
   return { proj, depth, ratio, width, height }

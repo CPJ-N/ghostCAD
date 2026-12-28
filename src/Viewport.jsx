@@ -32,8 +32,8 @@ import { Menu, Item, IconButton } from './controls.jsx'
 
 const swatches = {
   Blue: '#477fcb',
-  Silver: '#aeb7c3',
-  Graphite: '#535963',
+  Silver: '#aaa',
+  Graphite: '#555',
   Copper: '#c37c51',
   Sage: '#548c84',
 }
@@ -135,13 +135,13 @@ function Measure({ points, project }) {
           y1={screen[0][1]}
           x2={screen[1][0]}
           y2={screen[1][1]}
-          stroke="#ef852f"
+          stroke="#e44b6d"
           strokeWidth="2"
           strokeDasharray="5 3"
         />
       )}
       {screen.map(([x, y], i) => (
-        <circle key={i} cx={x} cy={y} r={5} fill="#f08330" stroke="#fff" strokeWidth="2" />
+        <circle key={i} cx={x} cy={y} r={5} fill="#e44b6d" stroke="#fff" strokeWidth="2" />
       ))}
     </svg>
   )
@@ -150,7 +150,7 @@ function Measure({ points, project }) {
 export function Thumbnail({ part }) {
   const ref = useRef(null)
   useEffect(() => {
-    if (part) paint(ref.current, part, defaultCamera, { fill: 0.92, thumbnail: true })
+    if (part) paint(ref.current, part, defaultCamera, { fill: 0.92, thumbnail: true, color: 'Silver' })
   }, [part])
   return (
     <div className="thumb">{part ? <canvas ref={ref} width={144} height={126} /> : <Box size={22} />}</div>
@@ -199,9 +199,7 @@ function Divider({ split, setSplit, compare, part, onClose, onDetails }) {
         <ChevronsLeftRight size={15} />
         <strong>v{compare.after}</strong>
         <span className="compareDelta" title="Volume change from comparison base">
-          {Math.abs(dVol) < 0.005
-            ? 'Same vol'
-            : signedMm(dVol) + ' cm³ (' + signedMm(pct) + '%)'}
+          {Math.abs(dVol) < 0.005 ? 'Same vol' : signedMm(dVol) + ' cm³ (' + signedMm(pct) + '%)'}
         </span>
         <IconButton title="Compare properties" onClick={onDetails}>
           <Table2 />
@@ -216,6 +214,7 @@ function Divider({ split, setSplit, compare, part, onClose, onDetails }) {
 
 export function Viewport({
   part: whole,
+  dark,
   projectId,
   expanded,
   toggleExpand,
@@ -258,7 +257,7 @@ export function Viewport({
   const [points, setPoints] = useState([])
   const [details, setDetails] = useState(false)
   const [mode, setMode] = useState('Shaded')
-  const [color, setColor] = useState('Blue')
+  const [color, setColor] = useState('Silver')
   const [, refresh] = useState(0)
   const prevProject = useRef(projectId)
   const current =
@@ -351,6 +350,7 @@ export function Viewport({
       canvas.height = Math.round(h * ratio)
       const options = {
         color,
+        dark,
         mode,
         grid,
         quick,
@@ -369,7 +369,21 @@ export function Viewport({
       if (points.length || stepLines) refresh((v) => v + 1)
     })
     return () => cancelAnimationFrame(frame)
-  }, [part, size, camera, quick, grid, mode, color, section, points.length, canvasRef, compare, frameData])
+  }, [
+    part,
+    size,
+    camera,
+    quick,
+    grid,
+    mode,
+    color,
+    dark,
+    section,
+    points.length,
+    canvasRef,
+    compare,
+    frameData,
+  ])
 
   const interact = useCallback(() => {
     clearTimeout(idle.current)
@@ -499,7 +513,11 @@ export function Viewport({
                 style={{ clipPath: 'inset(0 ' + (100 - split) + '% 0 0)' }}
                 aria-label={'Version ' + compare.before}
               />
-              <Divider {...{ split, setSplit, compare, part }} onClose={stopCompare} onDetails={onCompareDetails}/>
+              <Divider
+                {...{ split, setSplit, compare, part }}
+                onClose={stopCompare}
+                onDetails={onCompareDetails}
+              />
             </>
           )}
           {!explosion?.amount && <StepOutline step={stepLines} project={last.current} />}
@@ -586,9 +604,7 @@ export function Viewport({
               title={compare ? 'End comparison for section view' : 'Cross-section plane'}
               disabled={!!compare}
               active={!!section}
-              onClick={() =>
-                setSection((s) => (s ? null : { axis: 'Y', position: 0.5, flip: true }))
-              }
+              onClick={() => setSection((s) => (s ? null : { axis: 'Y', position: 0.5, flip: true }))}
             >
               <Slice />
             </IconButton>

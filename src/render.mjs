@@ -78,14 +78,14 @@ const palettes = {
     [170, 211, 255],
   ],
   Silver: [
-    [41, 48, 61],
-    [151, 162, 179],
-    [245, 249, 255],
+    [48, 48, 48],
+    [162, 162, 162],
+    [249, 249, 249],
   ],
   Graphite: [
-    [18, 21, 28],
-    [65, 71, 83],
-    [153, 164, 180],
+    [27, 27, 27],
+    [84, 84, 84],
+    [170, 170, 170],
   ],
   Copper: [
     [70, 30, 18],
@@ -163,9 +163,7 @@ function raster(part, proj, w, h, section) {
         nx[j] = f * n[a] + u * n[b] + v2 * n[c]
         ny[j] = f * n[a + 1] + u * n[b + 1] + v2 * n[c + 1]
         nz[j] = f * n[a + 2] + u * n[b + 2] + v2 * n[c + 2]
-        if (back)
-          back[j] =
-            nx[j] * proj.z.x + ny[j] * proj.z.y + nz[j] * proj.z.z < 0 ? 1 : 0
+        if (back) back[j] = nx[j] * proj.z.x + ny[j] * proj.z.y + nz[j] * proj.z.z < 0 ? 1 : 0
       }
     }
   }
@@ -184,7 +182,10 @@ export function featureEdges(part) {
   if (edgeCache.has(part)) return edgeCache.get(part)
   const { vertices: v, normals: n, triangles: t } = part
   const at = (i) => [v[i * 3], v[i * 3 + 1], v[i * 3 + 2]]
-  const name = (i) => at(i).map((x) => Math.round(x * 1000)).join()
+  const name = (i) =>
+    at(i)
+      .map((x) => Math.round(x * 1000))
+      .join()
   const borders = new Map()
   for (let i = 0; i < t.length; i += 3)
     for (let k = 0; k < 3; k++) {
@@ -205,7 +206,8 @@ export function featureEdges(part) {
     if (!first) lines.set(key, { a, b, sharp: true })
     else {
       const other = name(first.a) === name(a) ? first.a : first.b
-      first.sharp = n[a * 3] * n[other * 3] + n[a * 3 + 1] * n[other * 3 + 1] + n[a * 3 + 2] * n[other * 3 + 2] < 0.94
+      first.sharp =
+        n[a * 3] * n[other * 3] + n[a * 3 + 1] * n[other * 3 + 1] + n[a * 3 + 2] * n[other * 3 + 2] < 0.94
     }
   }
   const edges = [...lines.values()].filter((l) => l.sharp).map((l) => [at(l.a), at(l.b)])
@@ -215,7 +217,7 @@ export function featureEdges(part) {
 
 // How much a part would absorb along each line of sight: its thickness there,
 // plus a little for each surface, more where it is seen edge-on.
-function xrayPixels(part, camera, w, h, { color = 'Blue', fill, section }) {
+function xrayPixels(part, camera, w, h, { color = 'Blue', fill, section, dark: darkBackground }) {
   const proj = projection(part, camera, w, h, fill)
   const { vertices: v, triangles: t } = part
   const depth = new Float32Array(w * h).fill(-Infinity)
@@ -227,7 +229,9 @@ function xrayPixels(part, camera, w, h, { color = 'Blue', fill, section }) {
   const side = section?.flip ? -1 : 1
   const cutAt = section && part.center[axis] + (section.position - 0.5) * part.dimensions[axis]
   for (let i = 0; i < t.length; i += 3) {
-    const [a, b, c] = [t[i] * 3, t[i + 1] * 3, t[i + 2] * 3].sort((m, n) => p[m + 1] - p[n + 1] || p[m] - p[n])
+    const [a, b, c] = [t[i] * 3, t[i + 1] * 3, t[i + 2] * 3].sort(
+      (m, n) => p[m + 1] - p[n + 1] || p[m] - p[n],
+    )
     const ux = p[b] - p[a],
       uy = p[b + 1] - p[a + 1],
       uz = p[b + 2] - p[a + 2],
@@ -277,7 +281,11 @@ function xrayPixels(part, camera, w, h, { color = 'Blue', fill, section }) {
     const solid = section ? 0 : clamp(thickness[j] / reach, 0, 1.8)
     const tau = 1.05 * solid + (section ? 0.13 : 0.045) * surface[j]
     const tone = clamp(tau / 2.4)
-    for (let k = 0; k < 3; k++) pixels[j * 4 + k] = mid[k] + (dark[k] - mid[k]) * tone
+    // A denser region should be brighter against a dark canvas.
+    for (let k = 0; k < 3; k++) {
+      const shade = mid[k] + (dark[k] - mid[k]) * tone
+      pixels[j * 4 + k] = darkBackground ? mid[k] + (255 - shade) * 0.46 : shade
+    }
     pixels[j * 4 + 3] = 255 * (1 - Math.exp(-tau))
   }
   return { pixels, proj, depth }
@@ -297,7 +305,13 @@ function samples(radius, count) {
 export function renderPixels(part, camera, width, height, options = {}) {
   const { mode = 'Shaded', color = 'Blue', fill, quick = false, section = null } = options
   const activeSection = section && section.position >= 0 && section.position < 1 ? section : null
-  if (mode === 'X-ray') return xrayPixels(part, camera, width, height, { color, fill, section: activeSection })
+  if (mode === 'X-ray')
+    return xrayPixels(part, camera, width, height, {
+      color,
+      fill,
+      section: activeSection,
+      dark: options.dark,
+    })
   const proj = projection(part, camera, width, height, fill)
   const { x: right, y: up, z: eye } = proj
   const { d, nx, ny, nz, back } = raster(part, proj, width, height, activeSection)
@@ -358,8 +372,8 @@ export function renderPixels(part, camera, width, height, options = {}) {
         const hatch = (x + y) % 9 < 2 ? 0.84 : 1
         const tone = (0.62 + 0.25 * clamp(w)) * (1 - ao * 0.55) * (1 - outline * 0.45) * hatch
         pixels[j * 4] = 232 * tone
-        pixels[j * 4 + 1] = 148 * tone
-        pixels[j * 4 + 2] = 92 * tone
+        pixels[j * 4 + 1] = 100 * tone
+        pixels[j * 4 + 2] = 123 * tone
         pixels[j * 4 + 3] = 255
         continue
       }

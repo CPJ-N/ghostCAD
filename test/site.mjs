@@ -18,7 +18,9 @@ try {
     const path = url.slice(base.length) || 'index.html'
     await route.fulfill({ path: 'site-dist/' + path })
   })
+  await page.emulateMedia({ colorScheme: 'light' })
   await page.goto(base)
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'dark')
   await page.waitForFunction(() => document.querySelector('#model').width > 300)
   for (const width of [320, 390, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 })
@@ -58,6 +60,30 @@ try {
   await page.click('.actions a[href*="demo"]')
   const dimensions = (expected) => page.locator('.viewInfo button').filter({ hasText: expected }).waitFor()
   await dimensions('146 × 90 × 104 mm')
+  const chooseTheme = async (name) => {
+    await page.getByRole('button', { name: 'Theme', exact: true }).click()
+    await page.getByRole('button', { name, exact: true }).click()
+  }
+  // Check the actual canvas, which draws its own background independently of CSS.
+  const checkTheme = (expected) =>
+    page.waitForFunction((theme) => {
+      const canvas = document.querySelector('canvas.scene')
+      if (!canvas || getComputedStyle(document.documentElement).colorScheme !== theme) return false
+      const [red, , , alpha] = canvas.getContext('2d').getImageData(0, 0, 1, 1).data
+      return alpha === 255 && (theme === 'dark' ? red < 60 : red > 200)
+    }, expected)
+  await checkTheme('light')
+  await chooseTheme('Dark')
+  await checkTheme('dark')
+  await page.reload()
+  await checkTheme('dark')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await chooseTheme('Light')
+  await checkTheme('light')
+  await chooseTheme('System')
+  await checkTheme('dark')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await checkTheme('light')
   await page.getByRole('textbox', { name: 'Design prompt' }).fill('120 × 80 × 8 mm plate with 6 mm holes')
   await page.getByRole('button', { name: 'Send prompt' }).click()
   await dimensions('120 × 80 × 8 mm')

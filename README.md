@@ -31,6 +31,8 @@ npm run dev
 
 Open [127.0.0.1:3210](http://127.0.0.1:3210). Use `PORT=3211 npm run dev` to choose another port. Keep using the same browser and address to see saved projects. The desktop app has its own storage. To move a project between them, export it as a **GhostCAD project** and import it on the other side.
 
+Open **Theme** beside **Export** to choose **Light**, **Dark**, or **System**. System follows your device and is the default. Your choice is saved locally. To change the part’s finish separately, open **Display style** in the viewport.
+
 The first project is a worked example with two prebuilt revisions. No AI request is sent on launch. Start a **New project** or continue from any version.
 
 ### Choose an agent

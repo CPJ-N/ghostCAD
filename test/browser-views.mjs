@@ -112,6 +112,16 @@ async function watch(bytes) {
 try {
   await dimensions('146 × 90 × 104 mm')
 
+  // The video assertions below track the blue channel independently of the default finish.
+  await click('Display style')
+  await click('Blue')
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector('canvas.scene')
+    const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+    for (let i = 0; i < data.length; i += 4) if (data[i + 2] - data[i] > 60) return true
+    return false
+  })
+
   // X-ray is a display style.
   const shaded = await picture()
   await click('Display style')

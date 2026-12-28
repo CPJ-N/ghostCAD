@@ -21,7 +21,8 @@ function draw(canvas, part, view, options, scale) {
 function dimensions({ ctx, proj }) {
   const unit = ctx.canvas.width / 620
   ctx.scale(unit, unit)
-  ctx.fillStyle = ctx.strokeStyle = '#2859ac'
+  const style = getComputedStyle(model)
+  ctx.fillStyle = ctx.strokeStyle = style.getPropertyValue('--accent').trim()
   const size = Math.max(15, (11 * 620) / model.clientWidth)
   ctx.font = size + 'px ui-monospace, monospace'
   ctx.textBaseline = 'middle'
@@ -61,7 +62,7 @@ function dimensions({ ctx, proj }) {
   const [x, y] = point(-14.14, 4, 71.14)
   ctx.save()
   ctx.lineWidth = 2.5
-  ctx.strokeStyle = 'white'
+  ctx.strokeStyle = style.getPropertyValue('--page').trim()
   line(x, y, 135, 69)
   ctx.restore()
   line(x, y, 135, 69)
@@ -69,7 +70,7 @@ function dimensions({ ctx, proj }) {
   ctx.beginPath()
   ctx.arc(x, y, 3, 0, Math.PI * 2)
   ctx.fill()
-  ctx.strokeStyle = 'white'
+  ctx.strokeStyle = style.getPropertyValue('--page').trim()
   ctx.stroke()
   ctx.fillText('Ø40 mm', 95, 52)
 }
@@ -77,7 +78,13 @@ function dimensions({ ctx, proj }) {
 function render() {
   cancelAnimationFrame(frame)
   frame = requestAnimationFrame(() => {
-    const view = draw(model, fromSample('mount'), camera, { mode, fill: 0.79, quick: !!drag }, drag ? 1 : 2)
+    const view = draw(
+      model,
+      fromSample('mount'),
+      camera,
+      { mode, dark: true, color: 'Silver', fill: 0.79, quick: !!drag },
+      drag ? 1 : 2,
+    )
     if (!drag && camera.yaw === defaultCamera.yaw && camera.pitch === defaultCamera.pitch) dimensions(view)
   })
 }
@@ -124,7 +131,7 @@ const gallery = new IntersectionObserver(
     for (const { isIntersecting, target } of entries) {
       if (!isIntersecting) continue
       const key = target.dataset.part
-      const color = { flange: 'Silver', plate: 'Blue', enclosure: 'Graphite' }[key]
+      const color = key === 'plate' ? 'Graphite' : 'Silver'
       draw(target, fromSample(key), { ...defaultCamera, pitch: 0.62 }, { color, fill: 0.73 }, 2)
       gallery.unobserve(target)
     }

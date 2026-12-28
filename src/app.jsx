@@ -28,6 +28,7 @@ import {
   Help,
 } from './Dialogs.jsx'
 import Chat from './Chat.jsx'
+import { ThemeMenu, useTheme } from './theme.jsx'
 import { Viewport } from './Viewport.jsx'
 import {
   addProject,
@@ -94,6 +95,7 @@ if (location.protocol === 'ghostcad:' && /Mac/.test(navigator.userAgent))
 const everyAgent = (state) => Object.fromEntries(agentIds.map((id) => [id, state]))
 
 function App() {
+  const { theme, choose: chooseTheme, dark } = useTheme()
   const [workspace, setWorkspace] = useState(loadWorkspace)
   const { projects, current } = workspace
   const project = projects.find((p) => p.id === current)
@@ -774,6 +776,7 @@ function App() {
             {saved && composersSaved ? <i /> : <TriangleAlert size={15} />}
             {saved && composersSaved ? 'Saved locally' : 'Session only'}
           </span>
+          <ThemeMenu theme={theme} choose={chooseTheme} />
           <Menu
             label="Export"
             align="right exports"
@@ -886,7 +889,7 @@ function App() {
         />
       )}
       <Viewport
-        {...{ part, expanded, canvasRef, empty, compare, stopCompare, canExplode, look, stepLines }}
+        {...{ part, dark, expanded, canvasRef, empty, compare, stopCompare, canExplode, look, stepLines }}
         getPieces={() => getPieces(version)}
         onError={(e) => setNotice({ text: e.message })}
         cancel={exporting.startsWith('Rendering') ? () => video.current?.abort() : null}
