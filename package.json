@@ -43,6 +43,9 @@
     "appId": "io.github.cpj-n.ghostcad",
     "productName": "GhostCAD",
     "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
     "directories": {
       "output": "release",
       "buildResources": "desktop"
@@ -74,8 +77,10 @@
     },
     "linux": {
       "target": [
-        "AppImage"
+        "AppImage",
+        "deb"
       ],
+      "maintainer": "GhostCAD <CPJ-N@users.noreply.github.com>",
       "category": "Graphics",
       "icon": "desktop/icon.png"
     }
