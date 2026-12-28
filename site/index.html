@@ -43,10 +43,10 @@
             it in 3D, and export STEP or STL.
           </p>
           <div class="actions">
-            <a class="button primary" href="#install">Run locally</a>
+            <a class="button primary" href="#install">Download</a>
             <a class="button" href="#workflow">How it works</a>
           </div>
-          <small>Free and open source for macOS, Windows, and Linux</small>
+          <small>Free, open source beta for macOS, Windows, and Linux</small>
         </div>
         <figure aria-label="Interactive motor mount">
           <canvas
@@ -162,19 +162,28 @@
       <section class="wrap block split" id="install">
         <div>
           <h2>Run it on your computer</h2>
+          <ul class="downloads">
+            <li><a href="{{release}}-mac-arm64.dmg">Mac with Apple Silicon {{Download}}</a></li>
+            <li><a href="{{release}}-mac-x64.dmg">Mac with Intel {{Download}}</a></li>
+            <li><a href="{{release}}-win-x64.exe">Windows {{Download}}</a></li>
+            <li><a href="{{release}}-linux-amd64.deb">Ubuntu or Debian {{Download}}</a></li>
+            <li><a href="{{release}}-linux-x86_64.AppImage">Other Linux {{Download}}</a></li>
+          </ul>
           <p>
-            Install <a href="https://git-scm.com/downloads">Git</a> and
-            <a href="https://nodejs.org/">Node.js 22.13+</a>, then run these commands in a terminal. To use
-            Claude Code, Codex, or another agent,
-            <a href="https://github.com/CPJ-N/ghostCAD#choose-an-agent">install its CLI and sign in</a>
-            on the same computer.
+            This beta isn’t signed yet, so macOS and Windows will warn you when you open it.
+            <a href="https://github.com/CPJ-N/ghostCAD/releases">See how to open it</a>.
           </p>
           <p>
-            The <a href="./demo/index.html">template demo</a> lets you edit and export sample parts. It can’t
-            connect to your AI agents.
+            To design with Claude Code, Codex, or another agent,
+            <a href="https://github.com/CPJ-N/ghostCAD#choose-an-agent">install its CLI and sign in</a>
+            on the same computer. The <a href="./demo/index.html">template demo</a> works without one.
           </p>
         </div>
         <div class="terminal">
+          <p>
+            Or run the source with <a href="https://git-scm.com/downloads">Git</a> and
+            <a href="https://nodejs.org/">Node.js 22.13+</a>
+          </p>
           <div>
             <button data-command="desktop" aria-pressed="true">Desktop</button>
             <button data-command="dev" aria-pressed="false">Local server</button>

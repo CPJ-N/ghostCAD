@@ -468,6 +468,29 @@ article a:hover {
 }
 
 /* Install and questions */
+.downloads {
+  display: grid;
+  gap: 8px;
+  margin-top: 28px;
+}
+.downloads a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 56px;
+  padding: 0 20px;
+  border-radius: 6px;
+  background: var(--raised);
+  font: 600 22px/1.2 var(--display);
+}
+.downloads a:hover {
+  background: #39393c;
+}
+.split > .terminal > p {
+  margin: 0;
+  padding: 22px 24px 4px;
+  font-size: 15px;
+}
 .split {
   display: grid;
   grid-template-columns: 42% minmax(0, 1fr);
@@ -684,6 +707,9 @@ body > footer .brand {
   }
   .terminal small {
     padding: 0 16px 18px;
+  }
+  .split > .terminal > p {
+    padding: 18px 16px 0;
   }
   body > footer .brand {
     width: 100%;

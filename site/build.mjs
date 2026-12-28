@@ -57,7 +57,11 @@ for (const { key, title, prompt, make } of starters) {
     <a href="./${key}.step" download aria-label="Download ${title} STEP">{{Download}} STEP</a></footer>
   </article>`)
 }
+// Links to the installers of the version in package.json.
+const { version } = JSON.parse(await readFile('package.json', 'utf8'))
+const release = `https://github.com/CPJ-N/ghostCAD/releases/download/v${version}/GhostCAD-${version}`
 const html = (await readFile('site/index.html', 'utf8'))
+  .replaceAll('{{release}}', release)
   .replace('<!-- examples -->', cards.join('\n'))
   .replace(/{{(\w+)}}/g, (_, name) =>
     renderToStaticMarkup(createElement(icons[name], { size: 18, strokeWidth: 1.8, 'aria-hidden': true })),

@@ -1,6 +1,6 @@
 # GhostCAD
 
-[Website](https://cpj-n.github.io/ghostCAD/) · [Run locally](#run-the-desktop-app) · [Template demo without connected agents](https://cpj-n.github.io/ghostCAD/demo/)
+[Website](https://cpj-n.github.io/ghostCAD/) · [Download](https://github.com/CPJ-N/ghostCAD/releases) · [Run from source](#run-the-desktop-app) · [Template demo without connected agents](https://cpj-n.github.io/ghostCAD/demo/)
 
 Design a mechanical part in a conversation. Ask one agent for a first pass, switch to another for a revision, then inspect the result in 3D and export a STEP solid or an STL mesh. GhostCAD is an open-source local app with no GhostCAD account, token store or paid plan.
 
@@ -12,6 +12,8 @@ GhostCAD is an independent project. It is not affiliated with, endorsed by or sp
 
 ## Run the desktop app
 
+[Download the beta](https://github.com/CPJ-N/ghostCAD/releases) for macOS, Windows or Linux, or run it from source.
+
 Use Node.js 22.13 or newer and npm. GhostCAD runs on macOS, Windows and Linux. Every change is tested on all three. Install the agent CLIs on the same system: on Windows, GhostCAD does not see one that is installed inside WSL.
 
 ```sh
@@ -19,7 +21,7 @@ npm ci
 npm run desktop
 ```
 
-`npm run package` builds an installable app in `release/`: a DMG on macOS, an installer on Windows or an AppImage on Linux. The macOS app is not signed with an Apple Developer ID, so a copy downloaded from the internet is blocked by Gatekeeper until you allow it in System Settings. A copy you build yourself opens normally. The Windows installer is not signed either, so SmartScreen can warn about a downloaded copy.
+`npm run package` builds an installable app in `release/`: a DMG on macOS, an installer on Windows, or a `.deb` and an AppImage on Linux. The macOS app is not signed with an Apple Developer ID, so a copy downloaded from the internet is blocked by Gatekeeper until you allow it in System Settings. A copy you build yourself opens normally. The Windows installer is not signed either, so SmartScreen can warn about a downloaded copy.
 
 On macOS and Linux, the app reads your login shell’s settings, so it finds the same agent CLIs as your terminal and uses the same proxy. It opens no network port. Quitting asks first if an agent is still working.
 

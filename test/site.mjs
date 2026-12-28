@@ -85,9 +85,17 @@ try {
     assert(href.startsWith(base))
     assert.match(await readFile('site-dist/' + href.slice(base.length), 'utf8'), /^ISO-10303-21;/)
   }
-  await page.getByRole('link', { name: 'Run locally', exact: true }).click()
+  await page.getByRole('link', { name: 'Download', exact: true }).click()
   assert.equal(new URL(page.url()).hash, '#install')
   assert.match(await page.locator('.terminal code').textContent(), /npm run desktop$/)
+  const { version } = JSON.parse(await readFile('package.json', 'utf8'))
+  const start = `https://github.com/CPJ-N/ghostCAD/releases/download/v${version}/GhostCAD-${version}-`
+  assert.deepEqual(
+    await page.locator('.downloads a').evaluateAll((links) => links.map((l) => l.href)),
+    ['mac-arm64.dmg', 'mac-x64.dmg', 'win-x64.exe', 'linux-amd64.deb', 'linux-x86_64.AppImage'].map(
+      (file) => start + file,
+    ),
+  )
   await page.click('[data-command="dev"]')
   assert.match(await page.locator('.terminal code').textContent(), /npm run dev$/)
   await page.getByRole('link', { name: 'template demo' }).click()
