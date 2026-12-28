@@ -755,6 +755,28 @@ header {
 .branch button {
   font-weight: 590;
 }
+.setupBanner {
+  border: 1px solid var(--line);
+}
+.setupActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.setupActions .iconButton {
+  width: 21px;
+  height: 22px;
+}
+.settingsSummary {
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 510;
+  margin-top: 10px;
+}
 
 /* Scene controls float above the orthographic projection. */
 .viewport {

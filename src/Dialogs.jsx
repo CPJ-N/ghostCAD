@@ -62,6 +62,20 @@ function Copy({ text, label }) {
 }
 export function Settings({ onClose, status, models, prefs, setPref, refresh, select }) {
   const checking = Object.values(status).includes('checking')
+  const offline = Object.values(status).every((s) => s === 'offline')
+  const readyCount = agentIds.filter((id) => usable(status[id])).length
+  const signinCount = agentIds.filter((id) => status[id] === 'signin').length
+  const summary = offline
+    ? ''
+    : checking
+      ? 'Checking installed CLIs…'
+      : readyCount
+        ? readyCount +
+          ' connected' +
+          (signinCount ? ' · ' + signinCount + ' need' + (signinCount === 1 ? 's' : '') + ' sign-in' : '')
+        : signinCount
+          ? signinCount + ' installed — run the sign-in command below, then click Refresh.'
+          : 'No agents connected yet. Install one you already subscribe to, sign in, then click Refresh.'
   return (
     <Dialog title="Agent settings" onClose={onClose}>
       <p>
@@ -69,6 +83,11 @@ export function Settings({ onClose, status, models, prefs, setPref, refresh, sel
         and the current part recipe. Your plan’s usage limits apply. An API login can cost extra for each
         request, so GhostCAD only uses one if you have no plan for that agent.
       </p>
+      {summary && (
+        <p className="settingsSummary" role="status">
+          {summary}
+        </p>
+      )}
       <div className="settingsList">
         {agentIds.map((id) => {
           const agent = agents[id],

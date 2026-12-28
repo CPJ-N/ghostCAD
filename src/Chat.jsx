@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
   ArrowUp,
@@ -19,7 +19,7 @@ import {
 import { AgentIcon, IconButton, Menu, Item, RunStatus } from './controls.jsx'
 import { ModelPicker } from './ModelPicker.jsx'
 import { EditBar, StepList } from './Steps.jsx'
-import { agents, filename, nextAgent, usable } from './model.mjs'
+import { agentIds, agents, filename, nextAgent, usable } from './model.mjs'
 import { limitFor } from './limits.mjs'
 import { repeats } from './session.mjs'
 import { Thumbnail } from './Viewport.jsx'
@@ -125,6 +125,34 @@ function Notice({ notice, text, busy, picker, submit, dismiss }) {
   )
 }
 
+function SetupBanner({ status, onOpen, onDismiss }) {
+  const states = agentIds.map((id) => ({ id, state: status[id] }))
+  const checking = states.some(({ state }) => !state || state === 'checking')
+  const offline = states.every(({ state }) => state === 'offline')
+  const connected = states.some(({ state }) => usable(state))
+  if (checking || offline || connected) return null
+  const needSignin = states.filter(({ state }) => state === 'signin')
+  const message =
+    needSignin.length === 1
+      ? 'Sign in to ' + agents[needSignin[0].id].name + ' to use your plan here.'
+      : needSignin.length > 1
+        ? needSignin.length + ' agents installed — sign in to use your plan here.'
+        : 'No AI agent connected yet. Connect a plan you already have.'
+  return (
+    <div className="branch setupBanner" role="status">
+      <span>{message}</span>
+      <span className="setupActions">
+        <button type="button" onClick={onOpen}>
+          {needSignin.length ? 'Set up agents' : 'Connect an agent'}
+        </button>
+        <IconButton title="Dismiss setup reminder" onClick={onDismiss}>
+          <X size={14} />
+        </IconButton>
+      </span>
+    </div>
+  )
+}
+
 export default function Chat({
   hostedDemo,
   project,
@@ -158,6 +186,7 @@ export default function Chat({
   edit,
 }) {
   const log = useRef(null)
+  const [setupDismissed, setSetupDismissed] = useState(false)
   const versions = project.turns.filter((t) => t.recipe)
   const beforeVersion = compare ? versions.find((t) => t.version === compare.before) : null
   const hasBranch = versions.length > 0 && version?.version !== versions.at(-1)?.version
@@ -302,6 +331,13 @@ export default function Chat({
         )}
       </div>
       <div className="composerZone">
+        {!hostedDemo && !setupDismissed && (
+          <SetupBanner
+            status={picker.status}
+            onOpen={() => openModal('settings')}
+            onDismiss={() => setSetupDismissed(true)}
+          />
+        )}
         {edit && <EditBar version={version} {...edit} />}
         {notices.map((notice) => (
           <Notice key={notice.id} {...{ notice, text, busy, picker, submit, dismiss }} />
