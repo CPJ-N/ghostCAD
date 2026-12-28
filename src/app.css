@@ -629,6 +629,13 @@ header {
   margin-left: auto;
   color: var(--muted);
 }
+.demoNote {
+  margin: 0 4px 8px;
+}
+.setupLink {
+  color: var(--ink);
+  text-underline-offset: 2px;
+}
 .composerZone {
   padding: 12px 17px 18px;
   position: relative;

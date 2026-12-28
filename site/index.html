@@ -39,12 +39,12 @@
         <div class="intro">
           <h1>Your AI agents.<br />Real CAD parts.</h1>
           <p>
-            Describe a part, refine it in 3D, and export STEP or STL. Use the AI subscriptions you already
-            have, all in one workspace.
+            Run GhostCAD on your computer with the AI subscriptions you already have. Describe a part, inspect
+            it in 3D, and export STEP or STL.
           </p>
           <div class="actions">
-            <a class="button primary" href="#install">Get started</a>
-            <a class="button" href="./demo/index.html">Try in browser</a>
+            <a class="button primary" href="#install">Run locally</a>
+            <a class="button" href="#workflow">How it works</a>
           </div>
           <small>Free and open source for macOS, Windows, and Linux</small>
         </div>
@@ -164,19 +164,20 @@
           <h2>Run it on your computer</h2>
           <p>
             Install <a href="https://git-scm.com/downloads">Git</a> and
-            <a href="https://nodejs.org/">Node.js 22.13+</a>, then run these commands in a terminal.
-            <a href="https://github.com/CPJ-N/ghostCAD#choose-an-agent">Sign in to an agent</a> through its
-            CLI to design with AI.
+            <a href="https://nodejs.org/">Node.js 22.13+</a>, then run these commands in a terminal. To use
+            Claude Code, Codex, or another agent,
+            <a href="https://github.com/CPJ-N/ghostCAD#choose-an-agent">install its CLI and sign in</a>
+            on the same computer.
           </p>
           <p>
-            Just exploring? <a href="./demo/index.html">Try the browser demo</a> with built-in templates. You
-            can edit and export parts without signing in.
+            The <a href="./demo/index.html">template demo</a> lets you edit and export sample parts. It can’t
+            connect to your AI agents.
           </p>
         </div>
         <div class="terminal">
           <div>
             <button data-command="desktop" aria-pressed="true">Desktop</button>
-            <button data-command="dev" aria-pressed="false">Local browser</button>
+            <button data-command="dev" aria-pressed="false">Local server</button>
             <button id="copy" aria-label="Copy commands">
               {{Copy}} <span aria-live="polite">Copy</span>
             </button>
@@ -217,11 +218,11 @@ npm run <span id="command">desktop</span></code></pre>
             </p>
           </details>
           <details>
-            <summary>What can I build in the browser demo?</summary>
+            <summary>Can I use Claude Code or Codex in my browser?</summary>
             <p>
-              Try a plate, flange, motor mount, or vented enclosure. Edit the recipe and export a STEP or STL
-              file. You can paste a recipe from another AI chat. Direct agent connections require the local
-              app.
+              Yes, if you <a href="#install">start GhostCAD’s local server</a> and open
+              <code>http://127.0.0.1:3210</code> on the same computer. Both the local server and the desktop
+              app use your signed-in agent CLIs. The hosted demo can’t access them.
             </p>
           </details>
           <details>

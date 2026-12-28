@@ -126,6 +126,7 @@ function Notice({ notice, text, busy, picker, submit, dismiss }) {
 }
 
 export default function Chat({
+  hostedDemo,
   project,
   picker,
   version,
@@ -208,8 +209,9 @@ export default function Chat({
                 <img src="./ghost.svg" width="33" alt="" />
                 <h2>What are we making?</h2>
                 <p>
-                  Describe the part, its dimensions and any features you need. You can switch agents as you
-                  go.
+                  {hostedDemo
+                    ? 'Choose a plate, flange, motor mount, or enclosure. Change dimensions in Recipe.'
+                    : 'Describe the part, its dimensions and any features you need. You can switch agents as you go.'}
                 </p>
                 <h3>Start with an example</h3>
                 <Examples choose={chooseExample} />
@@ -321,6 +323,14 @@ export default function Chat({
               View latest
             </button>
           </div>
+        )}
+        {hostedDemo && (
+          <small className="demoNote">
+            Template demo ·{' '}
+            <a className="setupLink" href="../index.html#install">
+              Run locally to use AI agents
+            </a>
+          </small>
         )}
         <form className="composer" onSubmit={send}>
           <textarea

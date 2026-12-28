@@ -88,7 +88,8 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 30000)
 }
 
-const offline = location.protocol === 'file:' || document.documentElement.hasAttribute('data-demo')
+const hostedDemo = document.documentElement.hasAttribute('data-demo')
+const offline = location.protocol === 'file:' || hostedDemo
 // The desktop app on a Mac puts the window buttons in the header.
 if (location.protocol === 'ghostcad:' && /Mac/.test(navigator.userAgent))
   document.documentElement.classList.add('macWindow')
@@ -824,6 +825,7 @@ function App() {
       {!expanded && (
         <Chat
           {...{
+            hostedDemo,
             project,
             version,
             provider: selected,
@@ -908,7 +910,18 @@ function App() {
         </div>
       )}
       <input type="file" hidden ref={fileRef} accept=".json,application/json" onChange={importFile} />
-      {modal === 'settings' && (
+      {modal === 'settings' && hostedDemo && (
+        <Dialog title="Agent settings" onClose={close}>
+          <p>
+            This demo can’t connect to Claude Code, Codex, or other agents on your computer. You can edit
+            templates, paste a recipe from another AI chat, and export parts here.
+          </p>
+          <a className="setupLink" href="../index.html#install">
+            Set up GhostCAD locally
+          </a>
+        </Dialog>
+      )}
+      {modal === 'settings' && !hostedDemo && (
         <Settings onClose={close} {...{ status, models, prefs, setPref, refresh }} select={changeProvider} />
       )}
       {modal === 'alternative' && retryVersion && (
@@ -948,7 +961,7 @@ function App() {
       {modal === 'help' && <Help onClose={close} />}
       {modal === 'examples' && (
         <Dialog title="Example parts" onClose={close}>
-          <p>Open a new project from a local template. Choose an AI agent to continue the design.</p>
+          <p>Open a new project from a local template. You can change dimensions in Recipe.</p>
           <Examples choose={chooseExample} />
         </Dialog>
       )}

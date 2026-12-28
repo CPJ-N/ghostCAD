@@ -1,6 +1,6 @@
 # GhostCAD
 
-[Website](https://cpj-n.github.io/ghostCAD/) · [Try the browser demo](https://cpj-n.github.io/ghostCAD/demo/) · [Run locally](#run-the-desktop-app)
+[Website](https://cpj-n.github.io/ghostCAD/) · [Run locally](#run-the-desktop-app) · [Template demo without connected agents](https://cpj-n.github.io/ghostCAD/demo/)
 
 Design a mechanical part in a conversation. Ask one agent for a first pass, switch to another for a revision, then inspect the result in 3D and export a STEP solid or an STL mesh. GhostCAD is an open-source local app with no GhostCAD account, token store or paid plan.
 
@@ -23,7 +23,9 @@ npm run desktop
 
 On macOS and Linux, the app reads your login shell’s settings, so it finds the same agent CLIs as your terminal and uses the same proxy. It opens no network port. Quitting asks first if an agent is still working.
 
-### Run in a browser instead
+### Run the local server in a browser
+
+The desktop app and the local server can both use Claude Code, Codex and other agent CLIs installed on your computer. The hosted template demo cannot access those CLIs. After running `npm ci`, start the local server with the following command.
 
 ```sh
 npm run dev
