@@ -87,7 +87,7 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 30000)
 }
 
-const localFile = location.protocol === 'file:'
+const offline = location.protocol === 'file:' || document.documentElement.hasAttribute('data-demo')
 // The desktop app on a Mac puts the window buttons in the header.
 if (location.protocol === 'ghostcad:' && /Mac/.test(navigator.userAgent))
   document.documentElement.classList.add('macWindow')
@@ -120,11 +120,11 @@ function App() {
   const [together, setTogether] = useState(false)
   const [applying, setApplying] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const [status, setStatus] = useState(() => everyAgent(localFile ? 'offline' : 'checking'))
+  const [status, setStatus] = useState(() => everyAgent(offline ? 'offline' : 'checking'))
   const [models, setModels] = useState({})
   // The agent of a project without its own: the last one picked, if it still works.
   const [picked, setPicked] = useState(loadAgent)
-  const [firstFound, setFirstFound] = useState(localFile ? 'local' : 'codex')
+  const [firstFound, setFirstFound] = useState(offline ? 'local' : 'codex')
   const [unanswered, setUnanswered] = useState(null)
   const [defaults, setPrefs] = useState(loadPrefs)
   const [favorites, setFavorites] = useState(loadFavorites)
@@ -367,7 +367,7 @@ function App() {
     return () => window.removeEventListener('keydown', esc)
   }, [modal])
   async function refresh() {
-    if (localFile) return
+    if (offline) return
     setStatus(everyAgent('checking'))
     try {
       const result = await getProviders()

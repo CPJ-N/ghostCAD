@@ -8,3 +8,4 @@ release/
 .playwright/
 test-results/
 .pnpm-store/
+site-dist/

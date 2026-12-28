@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GhostCAD — Open-source CAD for your AI agents</title>
+    <meta
+      name="description"
+      content="Design mechanical parts with the AI subscriptions you already have. Inspect real solids in 3D and export STEP or STL. Free, open source, and local."
+    />
+    <meta property="og:image" content="https://cpj-n.github.io/ghostCAD/motor-mount.png" />
+    <link rel="icon" href="./ghost.svg" />
+    <link rel="preload" href="./assets/geist.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="./style.css" />
+    <script defer src="./demo/samples.js"></script>
+    <script defer src="./main.js"></script>
+  </head>
+  <body id="top">
+    <header>
+      <div class="wrap bar">
+        <a class="brand" href="#top"><img alt="" src="./ghost.svg" />GhostCAD</a>
+        <nav id="nav" aria-label="Main">
+          <a href="#workflow">How it works</a>
+          <a href="#examples">Examples</a>
+          <a href="#faq">FAQ</a>
+          <a href="https://github.com/CPJ-N/ghostCAD#readme">Docs {{ArrowUpRight}}</a>
+        </nav>
+        <a class="button repo" href="https://github.com/CPJ-N/ghostCAD"
+          ><img alt="" src="./assets/github.svg" />GitHub {{ArrowUpRight}}</a
+        >
+        <button id="menu" aria-expanded="false" aria-controls="nav" aria-label="Navigation">{{Menu}}</button>
+      </div>
+    </header>
+    <main>
+      <section class="wrap hero">
+        <div class="intro">
+          <div class="eyebrow"><span></span> Open source <b>/</b> MIT License</div>
+          <h1>Your AI agents.<br /><em>Real CAD parts.</em></h1>
+          <p>
+            Describe a part, refine it in 3D, and export STEP or STL. Use the AI subscriptions you already
+            have, all in one workspace.
+          </p>
+          <div class="actions">
+            <a class="button primary" href="#install">Get started {{ArrowRight}}</a>
+            <a class="button" href="./demo/index.html">{{Box}} Try in browser</a>
+          </div>
+          <small>Free for macOS, Windows, and Linux</small>
+        </div>
+        <figure aria-label="Interactive motor mount">
+          <div class="viewport">
+            <canvas
+              id="model"
+              tabindex="0"
+              aria-label="Motor mount. Drag or use the arrow keys to rotate. Press Home to reset."
+            ></canvas>
+            <div class="cross tl"></div>
+            <div class="cross tr"></div>
+            <div class="cross bl"></div>
+            <div class="cross br"></div>
+          </div>
+          <figcaption>
+            <span>{{Rotate3D}} Drag to rotate</span>
+            <div class="controls" role="group" aria-label="Display mode">
+              <button aria-pressed="true" data-mode="Shaded" title="Shaded" aria-label="Shaded">
+                {{Box}}
+              </button>
+              <button aria-pressed="false" data-mode="Drawing" title="Drawing" aria-label="Drawing">
+                {{DraftingCompass}}
+              </button>
+              <button aria-pressed="false" data-mode="X-ray" title="X-ray" aria-label="X-ray">
+                {{ScanLine}}
+              </button>
+              <button id="reset" title="Reset view" aria-label="Reset view">{{RotateCcw}}</button>
+            </div>
+          </figcaption>
+        </figure>
+      </section>
+      <div class="agents">
+        <div class="wrap">
+          <div class="label">Works with</div>
+          <span><img alt="" src="./assets/codex.svg" />Codex</span>
+          <span><img alt="" src="./assets/claude.svg" />Claude Code</span>
+          <span><img alt="" src="./assets/githubcopilot.svg" />GitHub Copilot</span>
+          <span><img alt="" src="./assets/antigravity.svg" />Antigravity</span>
+          <span><img alt="" src="./assets/opencode.svg" />OpenCode</span>
+          <span><img alt="" src="./assets/grok.svg" />Grok Build</span>
+          <span><img alt="" src="./assets/muse.svg" />Muse Code</span>
+        </div>
+      </div>
+      <section class="wrap block" id="workflow">
+        <div class="label">How it works</div>
+        <h2>From a prompt to a part.</h2>
+        <div class="columns steps">
+          <article>
+            <div class="step">{{MessageSquareText}} 01</div>
+            <h3>Describe the geometry</h3>
+            <p>
+              Tell an agent what needs to fit. Start with a motor mount, a 40 mm bore, and four slots for the
+              base bolts.
+            </p>
+          </article>
+          <article>
+            <div class="step">{{GitBranch}} 02</div>
+            <h3>Refine it together</h3>
+            <p>
+              Switch agents to add support ribs or change a dimension yourself. Compare both versions side by
+              side in 3D.
+            </p>
+          </article>
+          <article>
+            <div class="step">{{Box}} 03</div>
+            <h3>Take the solid with you</h3>
+            <p>
+              Inspect a cross-section and check the dimensions. Export a STEP solid for another CAD tool or an
+              STL mesh for your slicer.
+            </p>
+            <a href="./mount.step" download>{{Download}} Download motor mount</a>
+          </article>
+        </div>
+      </section>
+      <section class="band" id="examples">
+        <div class="wrap block">
+          <div class="label">Examples</div>
+          <h2>Built with GhostCAD.</h2>
+          <div class="columns examples"><!-- examples --></div>
+        </div>
+      </section>
+      <section class="wrap block split" id="install">
+        <div>
+          <div class="label">Get started</div>
+          <h2>Run GhostCAD locally.</h2>
+          <p>
+            Install <a href="https://git-scm.com/downloads">Git</a> and
+            <a href="https://nodejs.org/">Node.js 22.13+</a>, then run these commands in a terminal.
+            <a href="https://github.com/CPJ-N/ghostCAD#choose-an-agent">Sign in to an agent</a> through its
+            CLI to design with AI.
+          </p>
+          <p>
+            Just exploring? <a href="./demo/index.html">Try the browser demo</a> with built-in templates. You
+            can edit and export parts without signing in.
+          </p>
+        </div>
+        <div class="terminal">
+          <div>
+            <button data-command="desktop" aria-pressed="true">{{Monitor}} Desktop</button>
+            <button data-command="dev" aria-pressed="false">{{Globe}} Local browser</button>
+            <button id="copy" aria-label="Copy commands">
+              {{Copy}} <span aria-live="polite">Copy</span>
+            </button>
+          </div>
+          <pre><code>git clone https://github.com/CPJ-N/ghostCAD.git
+cd ghostCAD
+npm ci
+npm run <span id="command">desktop</span></code></pre>
+          <small id="launch">The desktop app opens automatically.</small>
+        </div>
+      </section>
+      <section class="wrap block split" id="faq">
+        <div>
+          <div class="label">FAQ</div>
+          <h2>Common questions.</h2>
+        </div>
+        <div>
+          <details>
+            <summary>Do I need another subscription?</summary>
+            <p>
+              GhostCAD is free and open source. Your chosen AI provider controls plan access, usage limits,
+              and charges. Check your CLI login before sending a request, especially if you use a metered API
+              key.
+            </p>
+          </details>
+          <details>
+            <summary>Can I use more than one AI agent?</summary>
+            <p>
+              Yes. Choose an agent for each message or ask another model to try the same request. GhostCAD
+              keeps both versions so you can decide which one to continue.
+            </p>
+          </details>
+          <details>
+            <summary>Where does my design go?</summary>
+            <p>
+              Projects live on your computer in the app or browser. When you use an AI agent, its provider
+              receives your request, recent context, and the part recipe. Local templates and manual edits run
+              on your device.
+            </p>
+          </details>
+          <details>
+            <summary>What can I build in the browser demo?</summary>
+            <p>
+              Try a plate, flange, motor mount, or vented enclosure. Edit the recipe and export a STEP or STL
+              file. You can paste a recipe from another AI chat. Direct agent connections require the local
+              app.
+            </p>
+          </details>
+          <details>
+            <summary>Does GhostCAD support assemblies?</summary>
+            <p>
+              Each version is a single connected solid. You can export individual parts and assemble them in
+              another CAD tool. Check fit, clearances, and strength before fabrication.
+            </p>
+          </details>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap">
+        <a class="brand" href="#top"><img src="./ghost.svg" alt="" />GhostCAD</a>
+        <a href="https://github.com/CPJ-N/ghostCAD">GitHub</a>
+        <a href="https://github.com/CPJ-N/ghostCAD/blob/main/LICENSE">MIT License</a>
+        <a href="./THIRD_PARTY_NOTICES.txt">Notices</a>
+      </div>
+    </footer>
+  </body>
+</html>

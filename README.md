@@ -1,5 +1,7 @@
 # GhostCAD
 
+[Website](https://cpj-n.github.io/ghostCAD/) · [Try the browser demo](https://cpj-n.github.io/ghostCAD/demo/) · [Run locally](#run-the-desktop-app)
+
 Design a mechanical part in a conversation. Ask one agent for a first pass, switch to another for a revision, then inspect the result in 3D and export a STEP solid or an STL mesh. GhostCAD is an open-source local app with no GhostCAD account, token store or paid plan.
 
 The workflow is inspired by [T3 Code](https://github.com/pingdotgg/t3code). The agent specifies the geometry. GhostCAD builds and checks it with [Replicad](https://replicad.xyz/) and OpenCascade. Every part is a readable list of steps. Describe a change in chat, or change a step yourself.
@@ -137,6 +139,12 @@ npm start
 The production build creates `dist/GhostCAD.html`, a self-contained viewer with templates, manual chat handoff, project import and exports. Open it directly without a server. Run the local Node server for direct CLI integration. The build uses the OpenCascade WASM file installed by npm. It requires no separate CAD installation.
 
 `npm run dev` watches the browser entry point. Restart after changing the worker, example recipes or Node bridge. See [CONTRIBUTING.md](CONTRIBUTING.md) for tests, architecture and provider integration notes.
+
+## Website
+
+Run `npm run build:site` to build the landing page, four STEP examples and the browser demo in `site-dist/`. The demo runs templates and manual edits in a browser. Direct agent access requires the local app. The website uses self-hosted [Geist](site/assets/geist-license.txt) and [Lobe Icons](site/assets/icons-license.txt).
+
+With Playwright Chromium installed, `npm run test:site` rebuilds and tests the site under the GitHub Pages project path. The [Website workflow](.github/workflows/pages.yml) runs these checks and publishes the site when its inputs change on `main`.
 
 ## License
 
