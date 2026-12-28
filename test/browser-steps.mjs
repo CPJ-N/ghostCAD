@@ -8,7 +8,18 @@ const app = await openApp(async (data) => {
   return {
     title: 'Plate',
     summary: 'Made a plate.',
-    recipe: [{ type: 'box', name: 'Plate', size: [31, 20, 5] }],
+    recipe: [
+      { type: 'box', name: 'Plate', size: [31, 20, 5] },
+      {
+        type: 'cylinder',
+        name: 'Holes',
+        radius: 1,
+        height: 8,
+        at: [7, 0, 0],
+        cut: true,
+        repeat: { count: 4, axis: 'Z' },
+      },
+    ],
   }
 })
 const { page, click, send, dimensions, errors } = app
@@ -125,6 +136,29 @@ try {
 
   await page.reload()
   await dimensions('160 × 90 × 104 mm')
+  // Exercise real keystrokes. Pasting whole values would bypass the intermediate space and 1.
+  await page.getByRole('button', { name: /Versions/ }).click()
+  await page.locator('.timeline .attachment').first().click()
+  await dimensions('31 × 20 × 5 mm')
+  await click('Recipe')
+  await open('Holes')
+  await value('Name').fill('')
+  await value('Name').pressSequentially('Bolt circle')
+  assert.equal(await value('Name').inputValue(), 'Bolt circle')
+  await value('Copies').fill('')
+  await value('Copies').pressSequentially('12')
+  assert.equal(await value('Copies').inputValue(), '12')
+  await value('Copies').press('Enter')
+  await versions(6)
+  const pattern = (await saved()).at(-1).recipe[1]
+  assert.equal(pattern.name, 'Bolt circle')
+  assert.deepEqual(pattern.repeat, { count: 12, axis: 'Z' })
+  await value('Copies').fill('1')
+  await click('JSON')
+  assert.equal(JSON.parse(await page.locator('.recipeJson').innerText())[1].repeat, undefined)
+  await click('Apply changes')
+  await versions(7)
+  assert.equal((await saved()).at(-1).recipe[1].repeat, undefined)
   assert.deepEqual(errors, [])
   console.log('Step editing checks passed.')
 } finally {

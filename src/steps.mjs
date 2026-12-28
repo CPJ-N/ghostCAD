@@ -146,7 +146,7 @@ function valueOf(op, { path, factor = 1, empty, standard }) {
 
 function change(op, { path, factor = 1, empty }, value) {
   const next = structuredClone(op)
-  const [key, ...rest] = path
+  const [key] = path
   if (key === 'name') {
     delete next.label
     if (value.trim()) next.name = value.trim().slice(0, 100)
@@ -156,10 +156,6 @@ function change(op, { path, factor = 1, empty }, value) {
   if (key === 'off' || key === 'cut') {
     if (value === true || value === 'cut') next[key] = true
     else delete next[key]
-    return next
-  }
-  if (key === 'repeat' && rest[0] === 'count' && value < 2) {
-    delete next.repeat
     return next
   }
   // The place, the turn and the centers can be left out while they are zero.
@@ -207,6 +203,14 @@ export function editStep(items, index, field, value, together = false) {
   )
 }
 
+// Keep the pattern in the form while typing 10–19. A final count of one
+// represents a single feature, which has no repeat in the CAD contract.
+export function editedOperation({ op }) {
+  if (op.repeat?.count !== 1) return op
+  const { repeat, ...single } = op
+  return single
+}
+
 export const removeStep = (items, index) => items.filter((_, i) => i !== index)
 
 export function moveStep(items, index, by) {
@@ -231,8 +235,9 @@ export function describeEdits(recipe, items) {
   const changes = new Map()
   const note = (text, name) => changes.set(text, [...(changes.get(text) ?? []), name])
   const lines = []
-  for (const { op, from } of items) {
-    const before = recipe[from]
+  for (const item of items) {
+    const op = editedOperation(item)
+    const before = recipe[item.from]
     const name = stepName(before)
     if (!!op.off !== !!before.off) note(op.off ? 'Turned off' : 'Turned on', name)
     if (stepName(op) !== name && op.cut === before.cut) lines.push('Renamed ' + name + ' to ' + stepName(op))

@@ -346,6 +346,7 @@ export function AlternativeDialog({ turn, request, status, models, prefs, limits
           onClick={() => submit({ alternative: turn.version, using: agent, modelChoice: choice })}
         >
           {manual ? 'Review prompt' : 'Run with ' + agents[agent].name}
+          {status[agent] === 'api' && ' (pay per use)'}
           <ArrowRight size={15} />
         </button>
       </div>

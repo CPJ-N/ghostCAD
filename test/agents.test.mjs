@@ -92,6 +92,16 @@ test('the login check tells a subscription from an API login', async () => {
   )
 })
 
+test('a saved API login needs an explicit paid request before the CLI gets a design', async () => {
+  const run = async (command, args, options) => {
+    assert.deepEqual(args, ['login', 'status'])
+    assert.equal(options.input, undefined)
+    return { code: 0, stderr: 'Logged in with API key' }
+  }
+  for (const allowApi of [undefined, false, 'true', 1])
+    await assert.rejects(generate({ ...request, provider: 'codex', allowApi }, { run }), /pay-per-use/)
+})
+
 test('a subscription comes first, and Claude Code gets its own API key only without one', async () => {
   const names = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY']
   const before = names.map((name) => process.env[name])
@@ -113,8 +123,14 @@ test('a subscription comes first, and Claude Code gets its own API key only with
     assert.equal(await providerState('claude', run), 'ready')
     await generate({ ...request, provider: 'claude' }, { run })
     subscribed = false
+    // The composer still shows the subscription. Do not silently bill the key.
+    await assert.rejects(
+      generate({ ...request, provider: 'claude', allowApi: false }, { run }),
+      /pay-per-use/,
+    )
+    assert.deepEqual(sent, [undefined])
     assert.equal(await providerState('claude', run), 'api')
-    assert.deepEqual(await generate({ ...request, provider: 'claude' }, { run }), result)
+    assert.deepEqual(await generate({ ...request, provider: 'claude', allowApi: true }, { run }), result)
     assert.deepEqual(sent, [undefined, 'secret'])
     delete process.env.ANTHROPIC_API_KEY
     assert.equal(await providerState('claude', run), 'signin')

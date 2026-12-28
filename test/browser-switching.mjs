@@ -232,10 +232,41 @@ const scenarios = [
         await page.getByText('API login', { exact: false }).first().waitFor()
         await click('Use Codex')
         await send('A plate')
-        assert.equal((await requested(1)).provider, 'codex')
+        const paid = await requested(1)
+        assert.equal(paid.provider, 'codex')
+        assert.equal(paid.allowApi, true)
         await dimensions('31 × 20 × 5 mm')
+        await chooseAgent('Claude Code')
+        await send('Widen the plate')
+        const plan = await requested(2)
+        assert.equal(plan.provider, 'claude')
+        assert.equal(plan.allowApi, false)
       },
       { listProviders: async () => ({ codex: 'api', claude: 'ready' }) },
+    ),
+  () =>
+    scenario(
+      'switching versions keeps a recovered retry even without a follow-up draft',
+      (n) => (n === 1 ? never() : plate(31)),
+      async ({ page, click, send, versions, notice, prompt, requested, dimensions, showsAgent }) => {
+        await showsAgent('Codex')
+        await send('Add a tab')
+        const original = await requested(1)
+        await page.reload()
+        await notice('Add a tab').waitFor()
+        assert.equal(await prompt.inputValue(), 'Add a tab')
+        await versions()
+        await page.locator('.timeline .attachment').last().click()
+        await page.reload()
+        await showsAgent('Codex')
+        await notice('From v2 · Add a tab').waitFor()
+        await click('Retry with Codex')
+        const retry = await requested(2)
+        assert.deepEqual(retry.recipe, original.recipe)
+        assert.deepEqual(retry.history, original.history)
+        await dimensions('31 × 20 × 5 mm')
+        assert.equal(await notice('Add a tab').count(), 0)
+      },
     ),
 ]
 

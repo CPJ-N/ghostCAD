@@ -71,7 +71,7 @@ import { clearLimit, expireLimits, recordLimit } from './limits.mjs'
 import { fromSample, compute } from './kernel.mjs'
 import { makeVideo } from './video.mjs'
 import { separable, stepName, validateRecipe } from '../cad/recipe.mjs'
-import { describeEdits, identical, isEdited, startEdit } from './steps.mjs'
+import { describeEdits, editedOperation, identical, isEdited, startEdit } from './steps.mjs'
 import { outline } from './outline.mjs'
 import { makePrompt, parseReply } from '../cad/conversation.mjs'
 import './app.css'
@@ -437,7 +437,7 @@ function App() {
   // Builds the changed steps. Only a part that works becomes a version.
   async function applySteps() {
     if (!edited || busy) return
-    const recipe = steps.map((item) => item.op)
+    const recipe = steps.map(editedOperation)
     const query = describeEdits(version.recipe, steps).join('\n').slice(0, 2000) || 'Changed the steps'
     const job = { id: uid(), project: project.id, base: version.version, provider: 'manual', meta: {}, query }
     setApplying(true)
@@ -538,7 +538,7 @@ function App() {
     controllers.current.set(id, ctl)
     setRuns((old) => ({ ...old, [id]: job }))
     if (!repeats(job)) draft(id, (old) => (old.trim() === query ? '' : old))
-    setNotices(id, (old) => openNotices(old, { resolved, query }))
+    setNotices(id, (old) => openNotices(old, { resolved, query, base, alternative, repair }))
     const track = (progress) =>
       setRuns((old) => (old[id]?.id === job.id ? { ...old, [id]: { ...old[id], progress } } : old))
     const elsewhere = () => viewing.current.project !== id
@@ -558,6 +558,7 @@ function App() {
                   {
                     ...data,
                     provider,
+                    allowApi: status[provider] === 'api',
                     ...(meta.model ? { model: meta.model } : {}),
                     ...(meta.effort ? { effort: meta.effort } : {}),
                   },

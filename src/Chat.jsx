@@ -53,6 +53,7 @@ function Attachment({ project, t, select, part, disabled, compact = false }) {
 function Notice({ notice, text, busy, picker, submit, dismiss }) {
   const { error, interrupted, broken, handOver, limit, job } = notice
   const { limits, provider, status, models, prefs } = picker
+  const cost = (id) => (status[id] === 'api' ? ' (pay per use)' : '')
   const showPrompt = interrupted || repeats(job) || text.trim() !== job.query
   const retryAgent = job.alternative ? job.provider : provider
   const fallback =
@@ -71,6 +72,7 @@ function Notice({ notice, text, busy, picker, submit, dismiss }) {
         {showPrompt && (
           <small className="previousPrompt">
             {job.alternative && 'Alternative to v' + job.alternative + ' · '}
+            {interrupted && (job.base ? 'From v' + job.base + ' · ' : 'From scratch · ')}
             {job.query}
           </small>
         )}
@@ -81,6 +83,7 @@ function Notice({ notice, text, busy, picker, submit, dismiss }) {
             onClick={() => again({ using: retryAgent, modelChoice: job.alternative ? job.meta : undefined })}
           >
             <RotateCcw size={13} /> Retry with {agents[retryAgent].name}
+            {cost(retryAgent)}
           </button>
         )}
         {broken && (
@@ -92,7 +95,7 @@ function Notice({ notice, text, busy, picker, submit, dismiss }) {
             <RotateCcw size={13} />{' '}
             {job.provider === 'paste'
               ? 'Prepare a repair prompt'
-              : 'Ask ' + agents[job.provider].name + ' to fix'}
+              : 'Ask ' + agents[job.provider].name + ' to fix' + cost(job.provider)}
           </button>
         )}
         {fallback && usable(status[job.provider]) && (
@@ -103,13 +106,14 @@ function Notice({ notice, text, busy, picker, submit, dismiss }) {
               again({ using: job.provider, modelChoice: { model: fallback.id, effort: job.meta.effort } })
             }
           >
-            Try with {fallback.name} <ArrowRight size={13} />
+            Try with {fallback.name}
+            {cost(job.provider)} <ArrowRight size={13} />
           </button>
         )}
         {next && (
           <button className="fix" disabled={busy} onClick={() => again({ using: next })}>
             {next === 'paste' ? 'Continue in another AI chat' : 'Continue with ' + agents[next].name}
-            {status[next] === 'api' && ' (pay per use)'}
+            {cost(next)}
             <ArrowRight size={13} />
           </button>
         )}
@@ -303,7 +307,9 @@ export default function Chat({
         {question && !run && (
           <div className="branch">
             <span>
-              Answering {agents[question.provider].name} · alternative to v{question.alternative}
+              Answering {agents[question.provider].name}
+              {picker.status[question.provider] === 'api' && ' (pay per use)'} · alternative to v
+              {question.alternative}
             </span>
             <button onClick={skipQuestion}>Cancel answer</button>
           </div>

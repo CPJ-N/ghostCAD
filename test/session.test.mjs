@@ -63,6 +63,19 @@ test('an interrupted run keeps both prompts and does not restart itself', () => 
   assert.equal(saveComposers([completed], {}, {}, { [id]: job }, {}), '{}')
 })
 
+test('the interrupted retry keeps its version even when its text is also the draft', () => {
+  const p = seed()
+  const job = { id: 'run-1', provider: 'codex', query: 'Make it taller', base: 2 }
+  const saved = saveComposers([p], {}, {}, { [p.id]: job }, {})
+  const notices = loadComposers([p], () => saved).failures[p.id]
+  assert.equal(notices[0].separate, false)
+  assert.deepEqual(openNotices(notices), notices)
+  assert.deepEqual(openNotices(notices, { query: job.query, base: 1 }), notices)
+  assert.deepEqual(openNotices(notices, { query: 'Other work', base: 2 }), notices)
+  assert.deepEqual(openNotices(notices, { query: job.query, base: 2 }), [])
+  assert.deepEqual(openNotices(notices, { resolved: job.id }), [])
+})
+
 test('drafts and local provider settings never travel with a shared project', () => {
   const p = seed()
   const imported = unpackProject({

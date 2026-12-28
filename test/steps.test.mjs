@@ -8,6 +8,7 @@ import { makePrompt, parseReply } from '../cad/conversation.mjs'
 import { describeOperation, separable, stepName, validateRecipe } from '../cad/recipe.mjs'
 import {
   describeEdits,
+  editedOperation,
   editStep,
   identical,
   isEdited,
@@ -136,8 +137,6 @@ test('a value that is not needed leaves the step as it was', () => {
   // A step has a bevel or a round, not both.
   const round = change(change(items, 0, 'Bevel', 1), 0, 'Round', 2)
   assert.deepEqual([round[0].op.bevel, round[0].op.round], [undefined, 2])
-  const patterned = startEdit([plate, { ...hole, repeat: { count: 3, step: [10, 0, 0] } }])
-  assert.equal(change(patterned, 1, 'Copies', 1)[1].op.repeat, undefined)
   const edges = startEdit([plate, { type: 'fillet', radius: 1 }])
   const inPlane = change(edges, 1, 'In plane', 'XY')
   assert.deepEqual([inPlane[1].op.plane, inPlane[1].op.offset], ['XY', 0])
@@ -145,6 +144,18 @@ test('a value that is not needed leaves the step as it was', () => {
   assert.equal(change(items, 0, 'Material', 'cut')[0].op.cut, true)
   assert.equal(isEdited([plate], moved), true)
   assert.equal(isEdited([plate], change(moved, 0, 'Position X', 0)), false)
+})
+
+test('a leading 1 preserves pattern settings until a single copy is committed', () => {
+  for (const pattern of [{ step: [10, 0, 0] }, { axis: 'Z', center: [10, 1, 0], angle: 15 }]) {
+    const original = [plate, { ...hole, repeat: { count: 3, ...pattern } }]
+    const one = change(startEdit(original), 1, 'Copies', 1)
+    assert.deepEqual(validateRecipe(one.map(editedOperation)), [plate, hole])
+    assert.deepEqual(describeEdits(original, one), ['Hole: no longer repeated'])
+    const twelve = change(one, 1, 'Copies', 12)
+    assert.deepEqual(editedOperation(twelve[1]).repeat, { count: 12, ...pattern })
+    assert.equal(original[1].repeat.count, 3)
+  }
 })
 
 test('one change can go to every identical step', () => {

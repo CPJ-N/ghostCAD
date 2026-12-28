@@ -25,12 +25,20 @@ export function loadAgent(read = () => localStorage.getItem(agentKey)) {
   }
 }
 
-// A notice is a request that ended without a part. If its text went back into
-// the composer, it goes away with the next request. If the composer already
-// held other text, it is separate, and the notice is the only place that still
-// has it, so it stays until the request is sent again or dismissed.
-export const openNotices = (notices = [], { resolved, query } = {}) =>
-  notices.filter((n) => n.separate && n.id !== resolved && n.job.query !== query)
+// A recovered prompt in the composer is just text. Keep the retry with its
+// original version and repair context until that request is actually retried.
+export const openNotices = (notices = [], { resolved, query, base, alternative, repair } = {}) =>
+  notices.filter((n) => {
+    if (n.id === resolved) return false
+    if (!n.interrupted) return n.separate && n.job.query !== query
+    return (
+      n.job.query !== query ||
+      n.job.base !== base ||
+      n.job.alternative !== alternative ||
+      !!n.job.repair ||
+      !!repair
+    )
+  })
 export const keepNotice = (notices, notice) => [...openNotices(notices), notice].slice(-5)
 
 // Trying another model on a version repeats a request that the version still has.

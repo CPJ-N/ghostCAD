@@ -3,7 +3,15 @@ import { useEffect, useState } from 'react'
 import { ArrowDown, ArrowUp, Braces, Check, Copy as CopyIcon, Eye, EyeOff, Trash2 } from 'lucide-react'
 import { describeOperation, diffRecipes } from '../cad/recipe.mjs'
 import { IconButton } from './controls.jsx'
-import { editStep, identical, moveStep, removeStep, stepChanged, stepFields } from './steps.mjs'
+import {
+  editedOperation,
+  editStep,
+  identical,
+  moveStep,
+  removeStep,
+  stepChanged,
+  stepFields,
+} from './steps.mjs'
 
 // Holds what is typed, and passes it on once it is a number that can be used.
 function NumberField({ label, field, onChange }) {
@@ -81,6 +89,8 @@ function Fields({ group, change }) {
 
 function StepForm({ items, index, setItems, apply, together, setTogether }) {
   const { op } = items[index]
+  // Preserve the trailing space between keystrokes while keeping the saved name trimmed.
+  const [typedName, setTypedName] = useState(null)
   const others = identical(items, index).length
   const change = (field, value) => setItems(editStep(items, index, field, value, together))
   return (
@@ -95,9 +105,13 @@ function StepForm({ items, index, setItems, apply, together, setTogether }) {
         <input
           aria-label="Name"
           maxLength={100}
-          value={op.name ?? op.label ?? ''}
+          value={typedName ?? op.name ?? op.label ?? ''}
           placeholder={describeOperation({ ...op, name: undefined, label: undefined }).title}
-          onChange={(e) => change({ path: ['name'] }, e.target.value)}
+          onChange={(e) => {
+            setTypedName(e.target.value)
+            change({ path: ['name'] }, e.target.value)
+          }}
+          onBlur={() => setTypedName(null)}
         />
         <IconButton
           title={op.off ? 'Turn on' : 'Turn off'}
@@ -178,7 +192,7 @@ export function StepList({
         <p>Select or build a version to see the steps it is made of.</p>
       </div>
     )
-  const recipe = items.map((item) => item.op)
+  const recipe = items.map(editedOperation)
   const diff = compare && before?.recipe ? diffRecipes(before.recipe, version.recipe) : null
   const json = JSON.stringify(diff ? version.recipe : recipe, null, 2)
   async function copy() {

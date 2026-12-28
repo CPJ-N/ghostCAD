@@ -195,6 +195,12 @@ export async function generate(data, { signal, run = invoke, onProgress } = {}) 
   signal?.throwIfAborted()
   const { status, env: keys } = await signIn(id, run, signal)
   signal?.throwIfAborted()
+  // The login may have changed since the UI last showed the user their plan.
+  if (status === 'api' && data.allowApi !== true)
+    throw new Error(
+      adapter.name +
+        ' now uses a pay-per-use API login. Nothing was sent. Refresh Agent settings before retrying.',
+    )
   if (!['ready', 'installed', 'api'].includes(status))
     throw new Error('Check your ' + adapter.name + ' login in Agent settings.')
   const dir = await mkdtemp(join(tmpdir(), 'ghostcad-'))
