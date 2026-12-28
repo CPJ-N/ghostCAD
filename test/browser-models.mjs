@@ -174,3 +174,39 @@ try {
 } finally {
   await app.close()
 }
+
+// Without a connected agent, a reminder leads to the sign-in steps. It goes away
+// once an agent is ready.
+let claude = 'signin'
+const fresh = await openApp(async () => assert.fail('No request was sent'), {
+  listProviders: async () => ({
+    codex: 'missing',
+    claude,
+    antigravity: 'missing',
+    grok: 'missing',
+    opencode: 'missing',
+    muse: 'missing',
+    copilot: 'missing',
+  }),
+})
+try {
+  const { page, click, errors } = fresh
+  const reminder = page.getByText('Sign in to Claude Code to use your plan here.')
+  await reminder.waitFor()
+  await click('Dismiss setup reminder')
+  assert.equal(await reminder.count(), 0)
+  await page.reload()
+  await reminder.waitFor()
+  await click('Set up agents')
+  const settings = page.getByRole('dialog', { name: 'Agent settings' })
+  await settings.getByText('claude auth login').waitFor()
+  claude = 'ready'
+  await settings.getByRole('button', { name: 'Refresh' }).click()
+  await settings.getByText('1 connected').waitFor()
+  await click('Done')
+  assert.equal(await reminder.count(), 0)
+  assert.deepEqual(errors, [])
+  console.log('Setup reminder checks passed.')
+} finally {
+  await fresh.close()
+}

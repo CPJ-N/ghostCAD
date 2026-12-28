@@ -40,6 +40,10 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      # The files and the app carry the version, so it has to match the tag.
+      - run: test "$TAG" = "v$(node -p 'require("./package.json").version')"
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
       - run: npm ci
       - run: npm test
       - run: npm run test:bundle
@@ -49,21 +53,15 @@ jobs:
         if: runner.os == 'Linux'
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run test:desktop
       - run: npm run package
-      - run: |
-          case "$RUNNER_OS" in
-            Linux) xvfb-run -a node test/desktop-app.mjs release/linux-unpacked/ghostcad ;;
-            macOS) node test/desktop-app.mjs release/mac*/GhostCAD.app/Contents/MacOS/GhostCAD ;;
-            Windows) node test/desktop-app.mjs release/win-unpacked/GhostCAD.exe ;;
-          esac
-      - name: Stage installers
-        run: |
-          mkdir -p staged
-          cp release/*.dmg release/*.zip release/*.exe release/*.AppImage release/*.blockmap staged/ 2>/dev/null || true
-          ls -lh staged
+      # Install the download itself, then check the installed app.
+      - run: bash test/installed.sh
       - uses: actions/upload-artifact@v4
         with:
           name: installers-${{ matrix.artifact }}
-          path: staged/*
+          path: |
+            release/*.dmg
+            release/*.exe
+            release/*.AppImage
           if-no-files-found: error
   publish:
     needs: build
@@ -79,6 +77,7 @@ jobs:
       - name: Generate checksums
         run: |
           cd dist-release
+          test "$(ls | wc -l)" -eq 4
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Publish GitHub Release
@@ -94,10 +93,10 @@ jobs:
           cat <<'EOF' > notes.md
           Download GhostCAD for your platform below. Verify checksums against `SHA256SUMS.txt`.
 
-          - **macOS (Apple Silicon / Intel):** Open the `.dmg` and drag GhostCAD to Applications. Because builds are not yet signed with an Apple Developer ID, Gatekeeper will block a downloaded copy until you allow it in **System Settings → Privacy & Security**.
+          - **macOS (Apple Silicon / Intel):** Choose `mac-arm64` for Apple Silicon or `mac-x64` for Intel. Open the `.dmg` and drag GhostCAD to Applications. Because builds are not yet signed with an Apple Developer ID, Gatekeeper will block a downloaded copy until you allow it in **System Settings → Privacy & Security**.
           - **Windows:** Run the `.exe` installer. Unsigned installers may trigger a SmartScreen warning — click **More info → Run anyway** if you trust the download.
           - **Linux:** Make the `.AppImage` executable (`chmod +x *.AppImage`) and run it.
 
           To design parts with your own AI plan, install and sign in to Codex, Claude Code, Antigravity, Grok Build, OpenCode, Muse Code, or GitHub Copilot on the same computer, then open **Agent settings → Refresh** in GhostCAD.
           EOF
-          gh release create "$TAG" dist-release/* --title "GhostCAD $TAG" --notes-file notes.md $PRERELEASE
+          gh release create "$TAG" dist-release/* --target "$GITHUB_SHA" --title "GhostCAD $TAG" --notes-file notes.md $PRERELEASE
