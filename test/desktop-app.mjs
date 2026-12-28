@@ -102,10 +102,37 @@ try {
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+4' : 'Control+4')
   await page.waitForFunction(() => /^Haiku/.test(document.querySelector('.modelSelect')?.innerText))
   const prompt = page.getByRole('textbox', { name: 'Design prompt' })
+  // Check that local PDF.js modules load on the desktop's private scheme.
+  const pdf = await app.evaluate(async ({ BrowserWindow }) =>
+    (await BrowserWindow.getAllWindows()[0].webContents.printToPDF({})).toString('base64'),
+  )
+  await page
+    .locator('input[accept*=".pdf"]')
+    .setInputFiles({ name: 'drawing.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf, 'base64') })
+  await page.getByRole('button', { name: 'Remove drawing' }).waitFor()
+  await page.locator('.drawingPreview img').waitFor()
+  await click('Remove drawing')
   await prompt.fill('Make a desk plate')
   await click('Send prompt')
   await size('44 × 22 × 5 mm')
   assert.equal(await log(), 'start haiku\n')
+
+  // Verify the native STEP handoff without launching another application.
+  const handoff = join(dir, 'handoff.step')
+  await app.evaluate(({ dialog, shell }, path) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: path })
+    shell.openPath = async (file) => (file === path ? '' : 'Wrong path')
+  }, handoff)
+  await click('Engineering')
+  await click('Save and open in CAD')
+  await page.getByText('Opened in your default STEP app.').waitFor()
+  assert.match(await readFile(handoff, 'utf8'), /^ISO-10303-21;/)
+  if (process.env.GHOSTCAD_PYTHON) {
+    await click('Simulation')
+    await click('Run simulation')
+    await page.getByText(/Peak displacement/).waitFor()
+  }
+  await click('Close')
 
   // Export writes a file.
   const saved = join(dir, 'part.step')

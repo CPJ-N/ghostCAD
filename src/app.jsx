@@ -4,6 +4,7 @@ import {
   Box,
   ChevronRight,
   Download,
+  DraftingCompass,
   FileBox,
   FileJson,
   Folder,
@@ -70,11 +71,15 @@ import {
 } from './session.mjs'
 import { clearLimit, expireLimits, recordLimit } from './limits.mjs'
 import { fromSample, compute } from './kernel.mjs'
+import { inspectDesign } from './review.mjs'
 import { makeVideo } from './video.mjs'
 import { separable, stepName, validateRecipe } from '../cad/recipe.mjs'
 import { describeEdits, editedOperation, identical, isEdited, startEdit } from './steps.mjs'
-import { outline } from './outline.mjs'
+import { Library } from './Assembly.jsx'
+import { stepSource, portableProject, decodeSTEP, prepareReference } from './sources.mjs'
+import { outline, inComponent } from './outline.mjs'
 import { makePrompt, parseReply } from '../cad/conversation.mjs'
+import { Engineering } from './Engineering.jsx'
 import './app.css'
 
 function download(blob, name) {
@@ -107,6 +112,9 @@ function App() {
   // conversation carries on while another one is open.
   const [restored] = useState(() => loadComposers(projects))
   const [bindings, setBindings] = useState(restored.bindings)
+  const [references, setReferences] = useState({})
+  const imageRef = useRef(null)
+  const reference = references[current]
   const [drafts, setDrafts] = useState(restored.drafts)
   const [failures, setFailures] = useState(restored.failures)
   const [handoff, setHandoff] = useState(null)
@@ -171,10 +179,17 @@ function App() {
   const place = steps.findIndex((item) => item.from === openStep)
   const outlined =
     tab === 'recipe' && !compare && !expanded && place >= 0
-      ? [place, ...(together ? identical(steps, place) : [])].map((i) => steps[i].op)
+      ? [place, ...(together ? identical(steps, place) : [])].map((i) => ({
+          op: steps[i].op,
+          header: steps.slice(0, i).findLast((item) => item.op.type === 'component')?.op,
+        }))
       : null
   const stepLines = useMemo(
-    () => outlined && { lines: outlined.flatMap(outline), cut: outlined[0].cut },
+    () =>
+      outlined && {
+        lines: outlined.flatMap(({ op, header }) => inComponent(outline(op), header)),
+        cut: outlined[0].op.cut,
+      },
     [JSON.stringify(outlined)],
   )
   function showStep(from) {
@@ -218,7 +233,7 @@ function App() {
     compareJob.current = job
     setComparing(true)
     try {
-      const mesh = getPart(turn) || (await compute(turn.recipe, null, job.signal))
+      const mesh = getPart(turn) || (await compute(turn.recipe, null, job.signal, project.id))
       if (job.signal.aborted) return
       remember(turn.id, mesh)
       setCompare({ part: mesh, before: turn.version, after: version.version })
@@ -250,6 +265,7 @@ function App() {
   function create(p = newProject()) {
     const keep = [
       ...Object.keys(runs),
+      ...Object.keys(references).filter((id) => references[id]),
       ...Object.keys(drafts).filter((id) => drafts[id].trim()),
       ...Object.keys(failures).filter((id) => failures[id].length),
     ]
@@ -261,7 +277,10 @@ function App() {
   function remove(id) {
     controllers.current.get(id)?.abort()
     controllers.current.delete(id)
-    for (const clear of [setDrafts, setBindings, setFailures]) clear(({ [id]: removed, ...others }) => others)
+    if (projects.find((p) => p.id === id)?.stepInfo)
+      stepSource(id, null).catch(() => setNotice({ text: 'Could not remove the local STEP source.' }))
+    for (const clear of [setReferences, setDrafts, setBindings, setFailures])
+      clear(({ [id]: removed, ...others }) => others)
     const remaining = projects.filter((p) => p.id !== id)
     if (!remaining.length) remaining.push(newProject())
     setWorkspace({ projects: remaining, current: id === current ? remaining[0].id : current })
@@ -281,17 +300,103 @@ function App() {
   function upload() {
     fileRef.current?.click()
   }
+  async function attach(file, page = 1) {
+    if (!file) return
+    const token = uid()
+    setReferences((old) => ({ ...old, [current]: { loading: true, token } }))
+    try {
+      const ref = await prepareReference(file, page)
+      setReferences((old) => (old[current]?.token === token ? { ...old, [current]: ref } : old))
+    } catch (e) {
+      setReferences((old) => (old[current]?.token === token ? { ...old, [current]: null } : old))
+      setNotice({ text: 'Unable to attach drawing. ' + e.message })
+    }
+  }
   async function importFile(e) {
     const file = e.target.files[0]
     if (!file) return
     e.target.value = ''
+    setApplying(true)
     try {
-      if (file.size > 5000000) throw new Error('Project files are limited to 5 MB.')
-      const p = unpackProject(JSON.parse(await file.text()))
+      const step = /\.ste?p$/i.test(file.name)
+      if (file.size > (step ? 20000000 : 32000000))
+        throw new Error('Choose a STEP file up to 20 MB or a project up to 32 MB.')
+      const raw = step ? null : JSON.parse(await file.text())
+      let p = step ? newProject(file.name.replace(/\.ste?p$/i, '').slice(0, 90)) : unpackProject(raw)
+      if (step || p.turns.some((t) => t.recipe?.some((op) => op.type === 'step'))) {
+        const source = step ? file : decodeSTEP(raw.stepData)
+        const mesh = await compute(null, 'import', null, null, source)
+        if (step) {
+          p = appendTurn(p, 'Imported ' + file.name, 'manual', {
+            recipe: mesh.recipe,
+            summary: 'Imported STEP geometry.',
+          })
+          remember(p.turns[0].id, mesh)
+        } else if (
+          p.turns.some((t) =>
+            t.recipe?.some((op) => op.type === 'step' && op.index >= (mesh.components?.length ?? 1)),
+          )
+        )
+          throw new Error('Missing STEP geometry.')
+        p.stepInfo = JSON.stringify({
+          dimensions: mesh.dimensions,
+          center: mesh.center,
+          bores: mesh.bores.slice(0, 36),
+          components: mesh.components,
+          envelopes: mesh.envelopes,
+        })
+        await stepSource(p.id, source)
+      }
       create(p)
-    } catch {
-      setModal('')
-      setNotice({ text: 'Could not open the project. Choose a valid GhostCAD JSON file under 5 MB.' })
+    } catch (e) {
+      close()
+      setNotice({
+        text:
+          'Could not open project. ' +
+          (e instanceof SyntaxError ? 'Choose a STEP or GhostCAD project file.' : e.message),
+      })
+    } finally {
+      setApplying(false)
+    }
+  }
+
+  async function insert(recipe, name) {
+    if (busy || edited) throw new Error('Apply or discard any changes first.')
+    validateRecipe(recipe)
+    setApplying(true)
+    try {
+      const mesh = await compute(recipe, null, null, current)
+      const job = {
+        id: uid(),
+        project: current,
+        base: project.active,
+        provider: 'manual',
+        meta: {},
+        query: 'Added ' + name,
+      }
+      remember(job.id, mesh)
+      setWorkspace((ws) =>
+        finishRun(ws, job, { title: name, recipe, summary: 'Added from the component library.' }),
+      )
+      stopCompare()
+      close()
+      showStep(null)
+      setTab('recipe')
+    } finally {
+      setApplying(false)
+    }
+  }
+  async function saveComponent(index) {
+    setExporting('Exporting STEP…')
+    try {
+      download(
+        await compute(version.recipe, index, null, current),
+        filename(project.title, project.active) + '_part_' + (index + 1) + '.step',
+      )
+    } catch (e) {
+      setNotice({ text: e.message })
+    } finally {
+      setExporting('')
     }
   }
 
@@ -350,7 +455,7 @@ function App() {
     }
     const stop = new AbortController()
     setLoading(true)
-    compute(version.recipe, null, stop.signal)
+    compute(version.recipe, null, stop.signal, project.id)
       .then((data) => {
         if (!stop.signal.aborted) remember(version.id, data)
       })
@@ -446,7 +551,7 @@ function App() {
     setApplying(true)
     try {
       validateRecipe(recipe)
-      const mesh = await compute(recipe)
+      const mesh = await compute(recipe, null, null, current)
       remember(job.id, mesh)
       setWorkspace((ws) => finishRun(ws, job, { recipe, summary: 'Edited by hand.' }))
       discardSteps()
@@ -462,14 +567,16 @@ function App() {
     }
   }
   // What the composer sends. An open question gets its answer from there.
-  function send() {
+  function send(inspect) {
     if (edited) {
       setNotice({ text: 'Apply or discard your changes to the steps first.' })
       return
     }
-    if (!question) return submit()
+    if (!question) return submit({ inspect, reference })
     const { provider, model, effort, alternative, parent } = question
     submit({
+      inspect,
+      reference,
       using: provider,
       modelChoice: { model, effort },
       alternative,
@@ -484,6 +591,8 @@ function App() {
   //   resolved             the notice that this sends again
   async function submit({
     pasted,
+    inspect,
+    reference: attachment,
     query: prompt = text.trim(),
     base: from,
     repair,
@@ -505,6 +614,14 @@ function App() {
     }
     const source = from === undefined ? project : { ...project, active: from }
     const { base, data } = designRequest(source, prompt, reply ? undefined : alternative)
+    if (attachment) {
+      if (!attachment.jpeg || !['codex', 'claude'].includes(provider)) {
+        setNotice({ text: 'Choose Claude Code or Codex and wait for the drawing preview.' })
+        return
+      }
+      data.reference = attachment.jpeg
+    }
+    if (data.recipe?.some((op) => op.type === 'step')) data.stepInfo = project.stepInfo
     const query = data.prompt
     if (repair) data.repair = repair
     if (provider === 'paste' && !pasted) {
@@ -534,6 +651,7 @@ function App() {
       query,
       provider,
       meta,
+      ...(attachment ? { usedReference: true } : {}),
       started: Date.now(),
       progress: local ? { phase: 'building' } : undefined,
     }
@@ -548,37 +666,43 @@ function App() {
     const name = (title) => (project.title === 'New project' && title) || project.title
     let result
     try {
-      result =
-        pasted ||
-        (provider === 'local'
-          ? templateReply(
-              query,
-              versions.find((t) => t.version === base),
-            )
-          : parseReply(
-              JSON.stringify(
-                await requestPart(
-                  {
-                    ...data,
-                    provider,
-                    allowApi: status[provider] === 'api',
-                    ...(meta.model ? { model: meta.model } : {}),
-                    ...(meta.effort ? { effort: meta.effort } : {}),
-                  },
-                  ctl.signal,
-                  track,
-                ),
-              ),
-            ))
+      let reviewedMesh
+      if (local)
+        result =
+          pasted ||
+          templateReply(
+            query,
+            versions.find((t) => t.version === base),
+          )
+      else {
+        const request = {
+          ...data,
+          provider,
+          allowApi: status[provider] === 'api',
+          ...(meta.model ? { model: meta.model } : {}),
+          ...(meta.effort ? { effort: meta.effort } : {}),
+        }
+        if (inspect && ['codex', 'claude'].includes(provider)) {
+          const reviewed = await inspectDesign(request, ctl.signal, track, {
+            build: (recipe, format, signal) => compute(recipe, format, signal, id),
+          })
+          result = reviewed.result
+          reviewedMesh = reviewed.mesh
+        } else result = parseReply(JSON.stringify(await requestPart(request, ctl.signal, track)))
+      }
       ctl.signal.throwIfAborted()
       if (result.recipe) {
         track({ phase: 'building' })
-        const mesh = result.sample
-          ? fromSample(result.sample)
-          : await compute(result.recipe, null, ctl.signal)
+        const mesh =
+          reviewedMesh ??
+          (result.sample ? fromSample(result.sample) : await compute(result.recipe, null, ctl.signal, id))
         ctl.signal.throwIfAborted()
         remember(job.id, mesh)
         if (alternative) readyToCompare.current.add(job.id)
+      }
+      if (attachment) {
+        result.usedReference = true
+        if (result.recipe) setReferences((old) => (old[id] === attachment ? { ...old, [id]: null } : old))
       }
       setWorkspace((ws) => finishRun(ws, job, result))
       if (!local) setLimits((old) => clearLimit(old, provider, meta.model, job.started))
@@ -591,6 +715,7 @@ function App() {
         })
     } catch (e) {
       if (!ctl.signal.aborted) {
+        if (e.candidate) result = { recipe: e.candidate }
         // A limit on one model leaves the agent's other models.
         if (e.limit) setLimits((old) => recordLimit(old, provider, meta.model, e.limit))
         report(
@@ -629,7 +754,7 @@ function App() {
   function getPieces({ id, recipe }) {
     const cache = pieces.current
     if (!cache.has(id)) {
-      const job = compute(recipe, 'pieces')
+      const job = compute(recipe, 'pieces', null, current)
       cache.set(id, job)
       job.catch(() => cache.delete(id))
       if (cache.size > 8) cache.delete(cache.keys().next().value)
@@ -668,7 +793,7 @@ function App() {
     try {
       if (format === 'json')
         download(
-          new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' }),
+          new Blob([JSON.stringify(await portableProject(project), null, 2)], { type: 'application/json' }),
           name + '.ghostcad.json',
         )
       else if (format === 'recipe')
@@ -679,7 +804,7 @@ function App() {
       else if (format === 'png')
         download(await new Promise((done) => canvasRef.current.toBlob(done, 'image/png')), name + '.png')
       else if (film) await exportVideo(format, name)
-      else download(await compute(version.recipe, format), name + '.' + format)
+      else download(await compute(version.recipe, format, null, current), name + '.' + format)
     } catch (e) {
       setNotice({ text: e.message })
     } finally {
@@ -777,6 +902,18 @@ function App() {
             {saved && composersSaved ? <i /> : <TriangleAlert size={15} />}
             {saved && composersSaved ? 'Saved locally' : 'Session only'}
           </span>
+          {version && (
+            <button
+              aria-label="Engineering"
+              title="Engineering"
+              className="secondary engineeringButton"
+              disabled={busy}
+              onClick={() => setModal('engineering')}
+            >
+              <DraftingCompass size={16} />
+              <span>Engineering</span>
+            </button>
+          )}
           <ThemeMenu theme={theme} choose={chooseTheme} />
           <Menu
             label="Export"
@@ -792,7 +929,7 @@ function App() {
           >
             <div className="menuLabel">Export version {project.active}</div>
             <Item icon={<FileBox size={17} />} onClick={() => exportFile('step')}>
-              STEP<small>Solid CAD file</small>
+              STEP<small>{part?.components ? 'All components as separate solids' : 'Solid CAD file'}</small>
             </Item>
             <Item icon={<BoxSelect size={17} />} onClick={() => exportFile('stl')}>
               STL<small>Binary mesh for printing</small>
@@ -814,10 +951,16 @@ function App() {
             </Item>
             <hr />
             <Item icon={<FileJson size={17} />} onClick={() => exportFile('recipe')}>
-              Recipe JSON<small>Operations for version {project.active}</small>
+              Recipe JSON
+              <small>
+                {project.stepInfo
+                  ? 'Operations only · excludes STEP source'
+                  : 'Operations for version ' + project.active}
+              </small>
             </Item>
             <Item icon={<FileJson size={17} />} onClick={() => exportFile('json')}>
-              GhostCAD project<small>All versions and chat</small>
+              GhostCAD project
+              <small>{project.stepInfo ? 'Includes original STEP file' : 'All versions and chat'}</small>
             </Item>
           </Menu>
         </div>
@@ -843,6 +986,11 @@ function App() {
             send,
             stop,
             chooseExample,
+            reference,
+            attach,
+            chooseReference: () => imageRef.current.click(),
+            detach: () => setReferences((old) => ({ ...old, [current]: null })),
+            saveComponent,
             upload,
             inputRef,
             compare,
@@ -909,7 +1057,27 @@ function App() {
           )}
         </div>
       )}
-      <input type="file" hidden ref={fileRef} accept=".json,application/json" onChange={importFile} />
+      <input
+        type="file"
+        hidden
+        ref={fileRef}
+        accept=".json,.step,.stp,application/json"
+        onChange={importFile}
+      />
+      <input
+        type="file"
+        hidden
+        ref={imageRef}
+        accept="image/png,image/jpeg,image/webp,.pdf"
+        onChange={(e) => {
+          attach(e.target.files[0])
+          e.target.value = ''
+        }}
+      />
+      {modal === 'engineering' && version && (
+        <Engineering key={version.id} {...{ project, version, offline, download }} onClose={close} />
+      )}
+      {modal === 'library' && <Library version={version} insert={insert} onClose={close} />}
       {modal === 'settings' && hostedDemo && (
         <Dialog title="Agent settings" onClose={close}>
           <p>

@@ -1,17 +1,26 @@
 import {
+  assembleWire,
   cast,
+  FaceFinder,
+  genericSweep,
   getOC,
   sketchCircle,
   Sketcher,
   sketchRoundedRectangle,
   makeBox,
+  makeCircle,
+  makeLine,
+  makeThreePointArc,
+  makeSolid,
   makeSphere,
   makeCylinder,
   measureVolume,
   measureArea,
 } from 'replicad'
+import { hardware, gearProfile } from './library.mjs'
 import { validateRecipe } from './recipe.mjs'
 import { explode } from './explode.mjs'
+import { centerline, threadOutline } from './path.mjs'
 
 function sketch(points, plane = 'XY') {
   const pen = new Sketcher(plane).movePointerTo(points[0])
@@ -37,6 +46,102 @@ function slot([x, y, z]) {
   return x < y ? s.rotate(90) : s
 }
 
+// Extrudes an outline up from the middle, turning or scaling it on the way.
+const extrude = (outline, { height, twist, taper = 1 }) =>
+  outline
+    .extrude(height, {
+      ...(twist ? { twistAngle: twist } : {}),
+      ...(taper === 1 ? {} : { extrusionProfile: { profile: 'linear', endFactor: taper } }),
+    })
+    .translateZ(-height / 2)
+
+function polygon({ sides, width }) {
+  const r = width / 2 / Math.cos(Math.PI / sides)
+  return Array.from({ length: sides }, (_, i) => {
+    const a = (i * 2 * Math.PI) / sides
+    return [r * Math.cos(a), r * Math.sin(a)]
+  })
+}
+
+// Twisting the outline across the thread makes the whole screw in one piece. A
+// ridge swept along a helix and joined to a rod can take minutes or fail.
+function thread({ radius: nominal, pitch, height, bevel, cut }) {
+  // A shank or bore of the same size must not share its surface with the crest,
+  // so leave the clearance that real screws have too.
+  const radius = nominal + (cut ? 0.015 : -0.015)
+  // Long spiral faces are slow to cut and draw, so sew the rod from stretches of
+  // two turns. The faces between them are left out.
+  const stretch = 2 * pitch
+  const count = Math.max(1, Math.ceil(height / stretch - 0.01))
+  const sides = []
+  for (let i = 0; i < count; i++) {
+    const h = i === count - 1 ? height - i * stretch : stretch
+    const part = sketch(threadOutline(radius, pitch))
+      .extrude(h, { twistAngle: (360 * h) / pitch })
+      .translateZ(i * stretch - height / 2)
+    for (const face of part.faces) {
+      const end = face.geomType === 'PLANE' && Math.sign(face.center.z - i * stretch - h / 2 + height / 2)
+      if (!end || (end < 0 ? i === 0 : i === count - 1)) sides.push(face)
+    }
+  }
+  const rod = makeSolid(sides)
+  if (!bevel) return rod
+  // The envelope is a little wider than the crest, so their surfaces cross cleanly.
+  const [r, z] = [radius + bevel * 0.05, height / 2]
+  const ends = sketch(
+    [
+      [0, -z],
+      [radius - bevel, -z],
+      [r, -z + bevel * 1.05],
+      [r, z - bevel * 1.05],
+      [radius - bevel, z],
+      [0, z],
+    ],
+    'XZ',
+  ).revolve([0, 0, 1])
+  return rod.intersect(ends)
+}
+
+function tube({ path, radius, wall, bend }) {
+  const bar = (r) => {
+    const { start, runs } = centerline(path, bend)
+    let from = start
+    const edges = runs.map(({ to, via }) => {
+      const edge = via ? makeThreePointArc(from, via, to) : makeLine(from, to)
+      from = to
+      return edge
+    })
+    const heading = path[1].map((v, i) => v - path[0][i])
+    return genericSweep(assembleWire([makeCircle(r, start, heading)]), assembleWire(edges), {
+      transitionMode: 'round',
+    })
+  }
+  return wall ? bar(radius).cut(bar(radius - wall)) : bar(radius)
+}
+
+// Something the person or the agent can act on, unlike what the kernel throws.
+class Reason extends Error {}
+
+const axisOf = (plane) => axes[plane === 'XY' ? 2 : plane === 'XZ' ? 1 : 0]
+
+function hollow(solid, { thickness, plane, offset }) {
+  const open = (faces) =>
+    faces.inPlane(
+      plane,
+      axisOf(plane).map((v) => v * offset),
+    )
+  if (!solid.faces.some((face) => open(new FaceFinder()).shouldKeep(face)))
+    throw new Reason('No flat face lies in the plane to open.')
+  const before = measureVolume(solid)
+  let result
+  try {
+    result = solid.shell(thickness, open)
+  } catch {}
+  if (!result || !(measureVolume(result) < before))
+    throw new Reason('Use thinner walls, or hollow the part before adding small features and rounded edges.')
+  return result
+}
+
 function primitive(op) {
   const { type, size, radius, height, corner, points } = op
   switch (type) {
@@ -57,6 +162,14 @@ function primitive(op) {
       })
       return start.loftWith(rest, { ruled: op.ruled ?? false })
     }
+    case 'hardware':
+      return buildPart(hardware[op.code].make(op.length))
+    case 'gear': {
+      const gear = sketch(gearProfile(op))
+        .extrude(op.height)
+        .translateZ(-op.height / 2)
+      return op.bore ? gear.cut(makeCylinder(op.bore / 2, op.height + 2, [0, 0, -op.height / 2 - 1])) : gear
+    }
     case 'slot':
       return slot(size)
     case 'cylinder':
@@ -64,9 +177,13 @@ function primitive(op) {
     case 'sphere':
       return makeSphere(radius)
     case 'profile':
-      return sketch(points)
-        .extrude(height)
-        .translateZ(-height / 2)
+      return extrude(sketch(points), op)
+    case 'polygon':
+      return extrude(sketch(polygon(op)), op)
+    case 'thread':
+      return thread(op)
+    case 'tube':
+      return tube(op)
     case 'revolve':
       return sketch(points, 'XZ').revolve([0, 0, 1])
   }
@@ -77,27 +194,35 @@ const axes = [
   [0, 1, 0],
   [0, 0, 1],
 ]
+const threaded = new WeakSet()
 // onJoin receives each added body and the solid it is about to be joined to.
-export function buildPart(recipe, onJoin) {
+export function buildPart(recipe, onJoin, imports = []) {
   validateRecipe(recipe)
   let solid
   for (const [i, op] of recipe.entries()) {
     if (op.off) continue
     try {
+      if (op.type === 'shell') {
+        solid = hollow(solid, op)
+        continue
+      }
       if (op.type === 'fillet' || op.type === 'chamfer') {
         solid = solid[op.type](op.radius, (edges) => {
           if (op.direction) edges.inDirection(op.direction)
           if (op.plane)
             edges.inPlane(
               op.plane,
-              axes[op.plane === 'XY' ? 2 : op.plane === 'XZ' ? 1 : 0].map((v) => v * op.offset),
+              axisOf(op.plane).map((v) => v * op.offset),
             )
           return edges
         })
         continue
       }
-      let piece = primitive(op)
-      if (op.bevel) piece = piece.chamfer(op.bevel)
+      if (op.type === 'step' && !imports[op.index])
+        throw new Reason('Missing STEP source. Import the original project or STEP file.')
+      let piece = op.type === 'step' ? imports[op.index].clone() : primitive(op)
+      // A thread has made its own bevel.
+      if (op.bevel && op.type !== 'thread') piece = piece.chamfer(op.bevel)
       if (op.round) piece = piece.fillet(op.round)
       op.rotate?.forEach((angle, k) => {
         if (angle) piece = piece.rotate(angle, [0, 0, 0], axes[k])
@@ -116,7 +241,7 @@ export function buildPart(recipe, onJoin) {
         if (op.cut) {
           const before = measureVolume(solid)
           solid = solid.cut(feature)
-          if (measureVolume(solid) >= before) throw new Error('The cut missed the part.')
+          if (measureVolume(solid) >= before) throw new Reason('The cut missed the part.')
         } else {
           if (solid) onJoin?.(feature, solid)
           solid = solid ? solid.fuse(feature) : feature
@@ -129,17 +254,16 @@ export function buildPart(recipe, onJoin) {
           ' (' +
           op.type +
           ') failed. ' +
-          (error?.message === 'The cut missed the part.'
-            ? error.message
-            : 'Check the profile, overlaps and edge radii.'),
+          (error instanceof Reason ? error.message : 'Check the profile, overlaps and edge radii.'),
       )
     }
   }
   validateSolid(solid)
+  if (recipe.some((op) => op.type === 'thread' && !op.off)) threaded.add(solid)
   return solid
 }
 
-function solidsOf(shape) {
+export function solidsOf(shape) {
   const oc = getOC()
   const { TopAbs_SOLID, TopAbs_SHAPE } = oc.TopAbs_ShapeEnum
   const found = new oc.TopExp_Explorer_2(shape.wrapped, TopAbs_SOLID, TopAbs_SHAPE)
@@ -214,14 +338,22 @@ function bounds(solid) {
   }
 }
 
-const detail = { tolerance: 0.04, angularTolerance: 0.12 }
+// The curved flanks of a thread need far more triangles than other faces. This
+// keeps a long screw at a size that can be drawn and exported in time.
+const detail = (solid) =>
+  threaded.has(solid)
+    ? { tolerance: 0.08, angularTolerance: 0.2 }
+    : { tolerance: 0.04, angularTolerance: 0.12 }
+export function envelope(solid) {
+  const [min, max] = bounds(solid)
+  return { dimensions: max.map((v, i) => v - min[i]), center: max.map((v, i) => (v + min[i]) / 2) }
+}
 export function inspect(solid) {
   const volume = measureVolume(solid)
   if (!Number.isFinite(volume) || volume <= 0) throw new Error('The result has no solid volume.')
   const area = measureArea(solid)
-  const [min, max] = bounds(solid)
-  const dimensions = max.map((v, i) => v - min[i])
-  const { vertices, normals, triangles } = solid.mesh(detail)
+  const { dimensions, center } = envelope(solid)
+  const { vertices, normals, triangles } = solid.mesh(detail(solid))
   if (!triangles.length || triangles.length > 3000000 || !vertices.every(Number.isFinite))
     throw new Error('Unable to preview this mesh.')
   return {
@@ -231,12 +363,51 @@ export function inspect(solid) {
     dimensions,
     area,
     volume,
-    center: max.map((v, i) => (v + min[i]) / 2),
+    center,
   }
 }
 
 export function exportPart(solid, format) {
   if (format === 'step') return solid.blobSTEP()
-  if (format === 'stl') return solid.blobSTL({ ...detail, binary: true })
+  if (format === 'stl') return solid.blobSTL({ ...detail(solid), binary: true })
   throw new Error('Unknown export format.')
+}
+
+// Inspect the *finished* B-rep. Partial arcs on slots, bosses and interrupted
+// surfaces are not evidence of a complete round bore. One worker per build.
+export function measureBores(solid, { dimensions, center }) {
+  const bores = []
+  for (const face of solid.faces) {
+    if (face.orientation !== 'backward' || face.geomType !== 'CYLINDRE') continue
+    const { uMin, uMax, vMin, vMax } = face.UVBounds
+    if (Math.abs(uMax - uMin - 2 * Math.PI) > 1e-6) continue
+    const surface = face.surface
+    const cylinder = surface.wrapped.Cylinder()
+    const axis = cylinder.Axis()
+    const direction = axis.Direction()
+    const origin = cylinder.Location()
+    try {
+      const xyz = (p) => [p.X(), p.Y(), p.Z()]
+      const dir = xyz(direction)
+      const k = dir.findIndex((v) => Math.abs(v) > 1 - 1e-10)
+      const diameter = cylinder.Radius() * 2
+      const depth = vMax - vMin
+      if (k === -1 || Math.abs(measureArea(face) - Math.PI * diameter * depth) > 1e-5) continue
+      const at = xyz(origin)
+      const through =
+        Math.abs(depth - dimensions[k]) < 1e-5 &&
+        Math.abs(at[k] + (dir[k] * (vMin + vMax)) / 2 - center[k]) < 1e-5
+      const round = (n) => Number(n.toFixed(6)) || 0
+      bores.push({
+        axis: 'XYZ'[k],
+        diameter: round(diameter),
+        center: at.filter((_, i) => i !== k).map(round),
+        depth: round(depth),
+        through,
+      })
+    } finally {
+      for (const obj of [origin, direction, axis, cylinder, surface]) obj.delete()
+    }
+  }
+  return bores
 }

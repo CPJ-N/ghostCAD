@@ -44,7 +44,20 @@ export const keepNotice = (notices, notice) => [...openNotices(notices), notice]
 // Trying another model on a version repeats a request that the version still has.
 export const repeats = (job) => !!job.alternative && !job.reply
 
-const saveRequest = ({ id, query, provider, base, alternative, reply, repair, failed, stopped, meta }) => ({
+const saveRequest = ({
+  id,
+  query,
+  provider,
+  base,
+  alternative,
+  reply,
+  repair,
+  failed,
+  stopped,
+  meta,
+  usedReference,
+}) => ({
+  ...(usedReference === true ? { usedReference: true } : {}),
   id,
   query,
   provider,

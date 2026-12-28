@@ -144,6 +144,8 @@ export function appendTurn(project, request, provider, result, meta = {}) {
     parent: project.active,
     recipe: result.recipe,
     sample: result.sample,
+    ...(result.usedReference ? { usedReference: true } : {}),
+    ...(result.inspection ? { inspection: result.inspection } : {}),
     ...(meta.alternative ? { alternative: meta.alternative } : {}),
     ...(meta.reply ? { reply: true } : {}),
     ...(meta.model ? { model: meta.model } : {}),
@@ -197,6 +199,8 @@ export function addProject(workspace, project, keep = []) {
 
 export function runLabel({ provider, progress = {} }) {
   const { phase, title, operations, attempt, of } = progress
+  if (phase === 'reviewing') return 'Checking four views and measurements…'
+  if (phase === 'correcting') return 'Correcting the part…'
   if (phase === 'building') return 'Building solid…'
   if (phase === 'retrying')
     return agents[provider].name + ' is busy. Retry ' + attempt + (of ? ' of ' + of : '') + '…'
@@ -290,7 +294,9 @@ export function unpackProject(raw) {
       provider: t.provider,
       request: t.request.slice(0, 4000),
       response: t.response.slice(0, 1600),
+      ...(typeof t.inspection === 'string' ? { inspection: t.inspection.slice(0, 1600) } : {}),
       recipe: t.recipe,
+      ...(t.usedReference === true ? { usedReference: true } : {}),
       version: t.recipe ? t.version : null,
       parent:
         Number.isInteger(t.parent) && t.parent > 0 && t.parent < (t.recipe ? t.version : version + 1)
@@ -482,11 +488,27 @@ export function templateReply(text, current) {
     const recipe = structuredClone(current.recipe)
     const scale = prompt.match(/(?:scale|resize).*?(\d+(?:\.\d+)?)\s*%/)
     if (scale) {
+      if (recipe.some((op) => ['step', 'hardware'].includes(op.type)))
+        throw new Error('Edit imported solids or replace fixed hardware instead of scaling this model.')
       const factor = +scale[1] / 100
       if (factor < 0.05 || factor > 10) throw new Error('Choose a scale between 5% and 1000%.')
       for (const op of recipe) {
         for (const prop of ['size', 'at']) if (op[prop]) op[prop] = op[prop].map((x) => x * factor)
-        for (const prop of ['radius', 'height', 'corner', 'bevel', 'round', 'offset'])
+        for (const prop of [
+          'radius',
+          'height',
+          'corner',
+          'bevel',
+          'round',
+          'offset',
+          'pitch',
+          'module',
+          'bore',
+          'width',
+          'bend',
+          'wall',
+          'thickness',
+        ])
           if (op[prop] != null) op[prop] *= factor
         if (op.sections)
           for (const s of op.sections) {
@@ -496,6 +518,8 @@ export function templateReply(text, current) {
         if (op.repeat)
           for (const prop of ['step', 'center'])
             if (op.repeat[prop]) op.repeat[prop] = op.repeat[prop].map((x) => x * factor)
+        for (const link of Object.values(op.links ?? {})) if (link.length === 3) link[2] *= factor
+        if (op.path) op.path = op.path.map((p) => p.map((x) => x * factor))
         if (op.points) op.points = op.points.map((p) => p.map((x) => x * factor))
       }
       return {

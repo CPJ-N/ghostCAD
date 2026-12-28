@@ -53,6 +53,10 @@ test('a step that is turned off is left out of the part and stays in the recipe'
   const two = [plate, { ...plate, at: [40, 0, 0] }]
   assert.equal(separable(two), true)
   assert.equal(separable([two[0], { ...two[1], off: true }]), false)
+  const thread = { type: 'thread', radius: 3, pitch: 1, height: 9 }
+  assert.equal(separable([...two, thread]), false)
+  assert.equal(separable([...two, { ...thread, off: true }]), true)
+  assert.equal(separable([plate, { type: 'shell', thickness: 2, plane: 'XY', offset: 5 }]), false)
 })
 
 test('every step has a readable name', () => {
@@ -73,6 +77,12 @@ test('the agent is asked for names and told about edits by hand', () => {
   assert.match(prompt, /"off":true/)
   assert.match(prompt, /by hand/)
 })
+
+const elbow = [
+  [0, 0, 0],
+  [0, 0, 40],
+  [30, 0, 40],
+]
 
 test('each value of each kind of step can be changed', () => {
   const kinds = [
@@ -108,6 +118,10 @@ test('each value of each kind of step can be changed', () => {
     },
     { type: 'fillet', radius: 1, direction: 'Z' },
     { type: 'chamfer', radius: 0.5, plane: 'XY', offset: 6 },
+    { type: 'polygon', sides: 6, width: 18, height: 8, twist: 30, taper: 0.8 },
+    { type: 'thread', radius: 6, pitch: 1.75, height: 30, bevel: 1 },
+    { type: 'tube', path: elbow, radius: 4, bend: 10, wall: 1 },
+    { type: 'shell', thickness: 2, plane: 'XY', offset: 5 },
   ]
   for (const op of kinds) {
     const fields = stepFields(op).flatMap((group) => group.fields)
@@ -250,6 +264,11 @@ test('the outline of a step is where the solid is', () => {
         { z: 30, radius: 14, center: [4, 2] },
       ],
     },
+    { type: 'polygon', sides: 6, width: 18, height: 8, at: [1, 2, 3] },
+    { type: 'polygon', sides: 5, width: 30, height: 40, twist: 60, taper: 0.7 },
+    { type: 'thread', radius: 6, pitch: 1.75, height: 14, rotate: [0, 90, 0] },
+    { type: 'tube', path: elbow, radius: 4, at: [2, 0, 0] },
+    { type: 'tube', path: elbow.slice(0, 2), radius: 4, wall: 1, rotate: [0, 45, 0] },
     { type: 'box', size: [30, 20, 10], rotate: [20, 30, 40], at: [9, 8, 7] },
     { type: 'box', size: [8, 8, 8], repeat: { count: 3, step: [7, 1, 0] } },
     { type: 'box', size: [16, 8, 4], at: [6, 0, 0], repeat: { count: 5, axis: 'Z', center: [1, 1, 0] } },

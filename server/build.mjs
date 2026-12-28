@@ -83,6 +83,9 @@ export async function buildApp(dev = false) {
     kernel(),
     examples(),
     buildUI(),
+    ...['pdf.min.mjs', 'pdf.worker.min.mjs'].map((file) =>
+      copyFile('node_modules/pdfjs-dist/build/' + file, 'dist/' + file),
+    ),
     ...['index.html', 'ghost.svg'].map((file) => copyFile('public/' + file, 'dist/' + file)),
   ])
   if (!dev) await standalone()

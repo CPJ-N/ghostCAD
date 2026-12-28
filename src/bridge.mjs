@@ -23,7 +23,11 @@ export async function getModels(id) {
 
 export async function requestPart(data, signal, onProgress) {
   return readReply(
-    await request('generate', { method: 'POST', body: JSON.stringify(data), signal }),
+    await request(data.review || data.reference ? 'inspect' : 'generate', {
+      method: 'POST',
+      body: JSON.stringify(data),
+      signal,
+    }),
     onProgress,
   )
 }

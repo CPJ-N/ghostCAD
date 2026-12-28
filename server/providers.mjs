@@ -192,6 +192,21 @@ export async function generate(data, { signal, run = invoke, onProgress } = {}) 
   const adapter = adapterFor(id)
   const options = validateModelOptions(adapter, data)
   const prompt = makePrompt(data)
+  const images = []
+  for (const [jpeg, limit] of [
+    [data.reference, 2000000],
+    [data.review?.jpeg, 600000],
+  ]) {
+    if (jpeg === undefined) continue
+    if (
+      !['codex', 'claude'].includes(id) ||
+      typeof jpeg !== 'string' ||
+      jpeg.length > limit ||
+      !/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(jpeg)
+    )
+      throw new Error('Invalid inspection image.')
+    images.push(jpeg)
+  }
   signal?.throwIfAborted()
   const { status, env: keys } = await signIn(id, run, signal)
   signal?.throwIfAborted()
@@ -206,6 +221,21 @@ export async function generate(data, { signal, run = invoke, onProgress } = {}) 
   const dir = await mkdtemp(join(tmpdir(), 'ghostcad-'))
   try {
     const out = join(dir, 'answer.txt')
+    let image,
+      input = adapter.input ? adapter.input(prompt) : prompt
+    if (images.length) {
+      image = images.map((_, i) => join(dir, 'view-' + i + '.jpg'))
+      if (id === 'codex') {
+        for (const [i, jpeg] of images.entries()) await writeFile(image[i], Buffer.from(jpeg, 'base64'))
+      } else {
+        const content = images.map((data) => ({
+          type: 'image',
+          source: { type: 'base64', media_type: 'image/jpeg', data },
+        }))
+        content.push({ type: 'text', text: prompt })
+        input = JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n'
+      }
+    }
     const fromFile = adapter.prompt === 'file'
     if (fromFile) await writeFile(join(dir, requestFile), prompt)
     // Some CLIs retry a used-up plan for minutes without saying so.
@@ -215,10 +245,10 @@ export async function generate(data, { signal, run = invoke, onProgress } = {}) 
     let result
     try {
       signal?.throwIfAborted()
-      result = await run(adapter.command, adapter.args({ ...options, out }), {
+      result = await run(adapter.command, adapter.args({ ...options, out, image }), {
         cwd: dir,
         env: { ...adapter.env, ...keys },
-        input: fromFile ? '' : adapter.input ? adapter.input(prompt) : prompt,
+        input: fromFile ? '' : input,
         signal: signal ? AbortSignal.any([signal, giveUp.signal]) : giveUp.signal,
         onLine: reader.line,
         onErrorLine: reader.errorLine,
@@ -231,7 +261,7 @@ export async function generate(data, { signal, run = invoke, onProgress } = {}) 
     // Codex can report an error and then recover, so its exit code decides.
     if (code !== 0 || (state.failure && id !== 'codex'))
       throw explain(adapter, state, stderr + ' ' + state.answer)
-    return parseReply(id === 'codex' ? await readFile(out, 'utf8') : state.answer)
+    return parseReply(id === 'codex' ? await readFile(out, 'utf8') : state.answer, data)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

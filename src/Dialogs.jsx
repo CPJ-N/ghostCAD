@@ -514,7 +514,7 @@ export function Projects({
       <div className="dialogFoot">
         <button className="secondary" onClick={upload}>
           <Upload size={16} />
-          Import project
+          Import project or STEP
         </button>
         <button className="primary" onClick={() => create()}>
           <Plus size={16} />

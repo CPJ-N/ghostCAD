@@ -35,7 +35,7 @@ export const adapters = {
           name: m.display_name || m.slug,
           efforts: (m.supported_reasoning_levels ?? []).map((level) => level.effort),
         })),
-    args: ({ model, effort, out }) => [
+    args: ({ model, effort, out, image }) => [
       'exec',
       '--json',
       '--skip-git-repo-check',
@@ -54,6 +54,7 @@ export const adapters = {
       'web_search="disabled"',
       ...option('-m', model),
       ...option('-c', effort && 'model_reasoning_effort="' + effort + '"'),
+      ...(image ?? []).flatMap((file) => ['--image', file]),
       '-o',
       out,
       '-',
@@ -77,8 +78,9 @@ export const adapters = {
         name,
         efforts: standard,
       })),
-    args: ({ model, effort }) => [
+    args: ({ model, effort, image }) => [
       '-p',
+      ...(image ? ['--input-format', 'stream-json'] : []),
       '--output-format',
       'stream-json',
       '--verbose',

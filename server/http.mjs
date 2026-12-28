@@ -1,7 +1,10 @@
+import { simulate, validateSTEP } from './engineering.mjs'
 import { readFile } from 'node:fs/promises'
 import { generate, listModels, listProviders } from './providers.mjs'
 
 const routes = {
+  '/pdf.min.mjs': ['pdf.min.mjs', 'text/javascript; charset=utf-8'],
+  '/pdf.worker.min.mjs': ['pdf.worker.min.mjs', 'text/javascript; charset=utf-8'],
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
@@ -58,7 +61,11 @@ export function createHandler(port, providers = { generate, listModels, listProv
         return send(400, { error: e.message })
       }
     }
-    if (req.method !== 'POST' || path !== '/api/generate') return send(404, { error: 'Not found.' })
+    if (
+      req.method !== 'POST' ||
+      !['/api/generate', '/api/inspect', '/api/simulate', '/api/open-cad'].includes(path)
+    )
+      return send(404, { error: 'Not found.' })
     if (origin !== 'http://' + host || req.headers['content-type'] !== 'application/json')
       return send(403, { error: 'Expected a local JSON request.' })
     const controller = new AbortController()
@@ -77,13 +84,20 @@ export function createHandler(port, providers = { generate, listModels, listProv
       res.end('')
     }
     try {
+      const engineering = path === '/api/simulate' || path === '/api/open-cad'
+      const limit = engineering ? 24000000 : path === '/api/inspect' ? 2728000 : 128000
       let body = ''
       req.setEncoding('utf8')
       for await (const chunk of req) {
         body += chunk
-        if (body.length > 128000) return send(413, { error: 'Request is too large.' })
+        if (body.length > limit) return send(413, { error: 'Request is too large.' })
       }
       if (controller.signal.aborted) return
+      if (path === '/api/simulate') return send(200, await simulate(JSON.parse(body), controller.signal))
+      if (path === '/api/open-cad') {
+        if (!providers.openCAD) return send(404, { error: 'Open this project in GhostCAD desktop.' })
+        return send(200, await providers.openCAD(validateSTEP(JSON.parse(body))))
+      }
       const reply = await providers.generate(JSON.parse(body), {
         signal: controller.signal,
         onProgress: (progress) => stream({ progress }),
@@ -96,7 +110,9 @@ export function createHandler(port, providers = { generate, listModels, listProv
           e instanceof SyntaxError
             ? 'Invalid request.'
             : e.code
-              ? 'Agent bridge failed. Check the CLI installation.'
+              ? path === '/api/open-cad'
+                ? 'Could not save the STEP file.'
+                : 'Agent bridge failed. Check the CLI installation.'
               : e.message,
         limit: e.limit,
       })

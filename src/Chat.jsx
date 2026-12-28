@@ -8,6 +8,8 @@ import {
   FileUp,
   History,
   GitFork,
+  ImagePlus,
+  PackagePlus,
   MessageSquareText,
   Plus,
   Settings2,
@@ -16,8 +18,9 @@ import {
   X,
   RotateCcw,
 } from 'lucide-react'
-import { AgentIcon, IconButton, Menu, Item, RunStatus } from './controls.jsx'
+import { Dialog, AgentIcon, IconButton, Menu, Item, RunStatus } from './controls.jsx'
 import { ModelPicker } from './ModelPicker.jsx'
+import { Assembly } from './Assembly.jsx'
 import { EditBar, StepList } from './Steps.jsx'
 import { agentIds, agents, filename, nextAgent, usable } from './model.mjs'
 import { limitFor } from './limits.mjs'
@@ -52,6 +55,18 @@ function Attachment({ project, t, select, part, disabled, compact = false }) {
 // may hold a newer prompt by now, so this shows and sends its own.
 function Notice({ notice, text, busy, picker, submit, dismiss }) {
   const { error, interrupted, broken, handOver, limit, job } = notice
+  if (job.usedReference)
+    return (
+      <div className="errorMessage" role="alert">
+        <span>
+          {error} Check the drawing attachment before sending the prompt again.
+          <small className="previousPrompt">{job.query}</small>
+        </span>
+        <IconButton title="Dismiss" onClick={() => dismiss(notice.id)}>
+          <X size={16} />
+        </IconButton>
+      </div>
+    )
   const { limits, provider, status, models, prefs } = picker
   const cost = (id) => (status[id] === 'api' ? ' (pay per use)' : '')
   const showPrompt = interrupted || repeats(job) || text.trim() !== job.query
@@ -182,9 +197,19 @@ export default function Chat({
   chooseExample,
   upload,
   inputRef,
+  reference,
+  attach,
+  chooseReference,
+  detach,
+  saveComponent,
   steps,
   edit,
 }) {
+  const [preview, setPreview] = useState(false)
+  const [reviewFor, setReviewFor] = useState(null)
+  const target = question?.provider ?? provider
+  const canReview = ['codex', 'claude'].includes(target) && usable(picker.status[target])
+  const review = canReview && reviewFor === project.id + target
   const log = useRef(null)
   const [setupDismissed, setSetupDismissed] = useState(false)
   const versions = project.turns.filter((t) => t.recipe)
@@ -203,7 +228,10 @@ export default function Chat({
   }, [text, inputRef])
   function send(e) {
     e.preventDefault()
-    if (text.trim() && !busy) sendPrompt()
+    if (text.trim() && !busy) {
+      sendPrompt(review)
+      if (!edit) setReviewFor(null)
+    }
   }
   return (
     <aside className="chatPanel">
@@ -249,6 +277,9 @@ export default function Chat({
             {project.turns.map((t) => (
               <article key={t.id}>
                 <div className="request">{t.request}</div>
+                {t.usedReference && (
+                  <small className="inspection">Drawing used · reattach for a new request</small>
+                )}
                 {t.alternative && !t.recipe && (
                   <small className="alternativeNote">Alternative to v{t.alternative}</small>
                 )}
@@ -259,6 +290,20 @@ export default function Chat({
                   {project.example && t.version && t.version <= 2 ? <small>Example</small> : null}
                 </div>
                 {t.provider !== 'manual' && <div className="reply">{t.response}</div>}
+                {t.inspection && <div className="inspection">{t.inspection}</div>}
+                {t.recipe && getPart(t)?.pairs && (
+                  <button
+                    className="compareAction"
+                    disabled={busy}
+                    onClick={() => {
+                      select(t.version)
+                      setTab('recipe')
+                    }}
+                  >
+                    {getPart(t).components.length} parts ·{' '}
+                    {getPart(t).pairs.some((p) => p.overlap) ? 'Interference detected' : 'Check clearances'}
+                  </button>
+                )}
                 {t.recipe && <Attachment {...{ project, t, select }} part={getPart(t)} disabled={busy} />}
                 {t.alternative && t.version === project.active && t.recipe && !compare && (
                   <button
@@ -307,7 +352,7 @@ export default function Chat({
                   <p>{t.request}</p>
                   <Attachment {...{ project, t, select }} compact part={getPart(t)} disabled={busy} />
                   <div className="versionActions">
-                    {t.provider !== 'manual' && (
+                    {t.provider !== 'manual' && !t.usedReference && (
                       <button className="compareAction" disabled={busy} onClick={() => tryAnother(t)}>
                         <GitFork size={14} /> Try another model
                       </button>
@@ -327,7 +372,21 @@ export default function Chat({
               ))}
           </div>
         ) : (
-          <StepList {...steps} version={version} compare={compare} before={beforeVersion} />
+          <>
+            {!compare && (
+              <button
+                className="secondary libraryAction"
+                disabled={busy || !!edit}
+                onClick={() => openModal('library')}
+              >
+                <PackagePlus size={15} /> Component library
+              </button>
+            )}
+            {!compare && version && (
+              <Assembly key={version.id} part={getPart(version)} save={saveComponent} disabled={busy} />
+            )}
+            <StepList {...steps} version={version} compare={compare} before={beforeVersion} />
+          </>
         )}
       </div>
       <div className="composerZone">
@@ -368,7 +427,73 @@ export default function Chat({
             </a>
           </small>
         )}
-        <form className="composer" onSubmit={send}>
+        {canReview && !run && (
+          <label className="reviewChoice">
+            <input
+              type="checkbox"
+              checked={review}
+              onChange={(e) => setReviewFor(e.target.checked ? project.id + target : null)}
+            />
+            <span>
+              Review &amp; correct <small>Up to 2 extra calls</small>
+              {review && (
+                <small className="reviewDetail">
+                  Sends four model views and measurements to {agents[target].name} for this request.
+                  {picker.status[target] === 'api' ? ' API charges apply.' : ''}
+                </small>
+              )}
+            </span>
+          </label>
+        )}
+        {reference && !run && (
+          <div className="drawingPreview">
+            {reference.jpeg && (
+              <button aria-label="Enlarge drawing" onClick={() => setPreview(true)}>
+                <img src={'data:image/jpeg;base64,' + reference.jpeg} alt="Drawing preview" />
+              </button>
+            )}
+            <div>
+              <strong>{reference.loading ? 'Preparing drawing…' : reference.file.name}</strong>
+              {reference.pages > 1 && (
+                <span>
+                  <button
+                    disabled={reference.pageNumber <= 1}
+                    onClick={() => attach(reference.file, reference.pageNumber - 1)}
+                  >
+                    Previous
+                  </button>
+                  {reference.pageNumber} / {reference.pages}
+                  <button
+                    disabled={reference.pageNumber >= reference.pages}
+                    onClick={() => attach(reference.file, reference.pageNumber + 1)}
+                  >
+                    Next
+                  </button>
+                </span>
+              )}
+              <small>
+                {canReview ? 'Sends this image to ' + agents[target].name : 'Select Claude Code or Codex'}
+              </small>
+            </div>
+            <IconButton title="Remove drawing" onClick={detach}>
+              <X size={15} />
+            </IconButton>
+          </div>
+        )}
+        {preview && reference?.jpeg && (
+          <Dialog title="Drawing preview" className="drawingDialog" onClose={() => setPreview(false)}>
+            <img src={'data:image/jpeg;base64,' + reference.jpeg} alt="Selected drawing" />
+          </Dialog>
+        )}
+        <form
+          className="composer"
+          onSubmit={send}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault()
+            if (!busy && !hostedDemo) attach(e.dataTransfer.files[0])
+          }}
+        >
           <textarea
             ref={inputRef}
             rows={1}
@@ -376,6 +501,13 @@ export default function Chat({
             onChange={(e) => setText(e.target.value)}
             maxLength={4000}
             aria-label="Design prompt"
+            onPaste={(e) => {
+              const file = e.clipboardData.files[0]
+              if (file && !busy && !hostedDemo) {
+                e.preventDefault()
+                attach(file)
+              }
+            }}
             placeholder={
               question
                 ? 'Answer ' + agents[question.provider].name + '…'
@@ -399,11 +531,23 @@ export default function Chat({
               hideChevron
               trigger={<Plus size={19} />}
             >
+              {!hostedDemo && (
+                <Item icon={<ImagePlus size={16} />} disabled={busy} onClick={chooseReference}>
+                  Attach drawing<small>Photo, sketch or PDF page</small>
+                </Item>
+              )}
+              <Item
+                icon={<PackagePlus size={16} />}
+                disabled={busy || !!edit}
+                onClick={() => openModal('library')}
+              >
+                Component library
+              </Item>
               <Item icon={<Boxes size={16} />} onClick={() => openModal('examples')}>
                 Example parts
               </Item>
               <Item icon={<FileUp size={16} />} onClick={upload}>
-                Import project
+                Import project<small>STEP, STP or GhostCAD JSON</small>
               </Item>
             </Menu>
             <ModelPicker {...picker} done={() => inputRef.current?.focus()} />
@@ -427,7 +571,7 @@ export default function Chat({
                 className="send"
                 title="Send prompt"
                 aria-label="Send prompt"
-                disabled={!text.trim() || busy}
+                disabled={!text.trim() || busy || !!(reference && (!canReview || reference.loading))}
               >
                 <ArrowUp size={19} />
               </button>

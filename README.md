@@ -2,7 +2,7 @@
 
 [Website](https://cpj-n.github.io/ghostCAD/) · [Download](https://github.com/CPJ-N/ghostCAD/releases) · [Run from source](#run-the-desktop-app) · [Template demo without connected agents](https://cpj-n.github.io/ghostCAD/demo/)
 
-Design a mechanical part in a conversation. Ask one agent for a first pass, switch to another for a revision, then inspect the result in 3D and export a STEP solid or an STL mesh. GhostCAD is an open-source local app with no GhostCAD account, token store or paid plan.
+Design mechanical parts and assemblies in a conversation. Ask one agent for a first pass, switch to another for a revision, then inspect the result in 3D and export a STEP solid or an STL mesh. GhostCAD is an open-source local app with no GhostCAD account, token store or paid plan.
 
 The workflow is inspired by [T3 Code](https://github.com/pingdotgg/t3code). The agent specifies the geometry. GhostCAD builds and checks it with [Replicad](https://replicad.xyz/) and OpenCascade. Every part is a readable list of steps. Describe a change in chat, or change a step yourself.
 
@@ -59,7 +59,7 @@ Use current CLI releases. The CLI must be on the server’s PATH. Each provider 
 
 Click the model name in the composer to choose an agent, a **model** and a **thinking level** in one place. The lists come from the installed CLIs, and each agent remembers its own choice. Star the models you use most to keep them together, or search a long list. In the desktop app, ⌘1 to ⌘9 (Ctrl on Windows and Linux) pick from the list. Use **+** to connect another agent. Type any other model name in **Agent settings**. Claude Code lists aliases that follow its latest models.
 
-GhostCAD gives the agents no usable tools: no shell, files or web. Codex and Claude Code run without your personal configuration, so custom instructions, hooks, plugins and default effort from your coding setup do not apply to parts or use up your plan. Antigravity, Grok Build and OpenCode still read their own global instruction file, such as `~/.gemini/GEMINI.md`. Antigravity and Grok Build also keep each request in their session history.
+GhostCAD runs CAD operations locally and keeps shell, filesystem and web tools disabled for the agent. Codex and Claude Code run without your personal configuration, so custom instructions, hooks, plugins and default effort from your coding setup do not apply to parts or use up your plan. Antigravity, Grok Build and OpenCode still read their own global instruction file, such as `~/.gemini/GEMINI.md`. Antigravity and Grok Build also keep each request in their session history.
 
 [Antigravity’s terms](https://antigravity.google/terms) permit a third-party interface that runs the unmodified CLI in headless mode, which is what GhostCAD does. An October 2026 [reply on Google’s developer forum](https://discuss.ai.google.dev/t/can-a-third-party-desktop-app-run-the-official-antigravity-cli-with-the-user-s-own-google-ai-pro-ultra-subscription/190447) said consumer plans do not allow it. Read the current terms before you connect a personal account.
 
@@ -75,7 +75,46 @@ Each project remembers its agent, model and thinking level. Send a request, star
 
 Keep the page open while agents work. Reloading stops active requests. When local storage is available, GhostCAD recovers your draft and any interrupted request separately. Review the prompt and choose **Retry** to send it again from the version it was written for. A request stays listed until you retry or dismiss it, even if you open another version or send something else. Reopening the app never resubmits work on its own.
 
+### Start from a sketch or drawing
+
+With an image-capable Claude Code or Codex model, open **+ → Attach drawing**. Choose a PNG, JPEG, WebP or PDF up to 20 MB. You can also drop a file onto the prompt or paste a screenshot. Choose one PDF page with **Previous** and **Next**, then click the thumbnail to check that the dimensions are readable. Include units and at least one known dimension if the sketch has no scale.
+
+GhostCAD renders the image locally and sends the selected preview to the provider with your prompt and any review calls. The original file stays local. A preview stays attached if the agent asks a question. It clears after a successful build or a reload. Attachments are excluded from saved history and project exports.
+
+### Edit a STEP model
+
+Choose **+ → Import project** or **Projects → Import project or STEP** and open a `.step` or `.stp` file up to 20 MB with 1–12 solid bodies. Each solid starts as imported geometry. GhostCAD preserves its shape and placement. Original sketches, names, constraints, mates and native feature history are unavailable.
+
+Ask the agent to add a boss, drill holes or modify edges. To drill locally, use **Recipe → Component library → Drill a hole**, select the part and set the cylinder center, diameter and length. Each successful edit creates a version. The raw STEP file stays in local storage. The agent gets numeric geometry information including bounding boxes and a sample of detected bores. Only a **GhostCAD project** export includes both the original file and the new feature history.
+
+### Assemble and check parts
+
+Try “Model a 608 bearing and a separate 7.8 mm diameter shaft 30 mm long on its axis. Check for at least 0.1 mm clearance.” Or open **+ → Component library** to add hardware, gears, shafts and blocks locally. In an empty project this creates the first part. In an existing project it adds a separate component.
+
+In **Recipe**, select a component heading to adjust its position or rotation. **Apply changes** rebuilds the assembly. The fit panel reports the shortest gap between each pair, touching surfaces, or the shared volume of interfering parts. Change **Minimum gap** to flag tight fits. The initial 0.2 mm threshold is a display preference, not a recommended engineering clearance. The readings apply to saved positions only. There is no motion solver.
+
+Export the assembled solids together with **Export → STEP** or use the download button beside a component for one positioned solid. An STL of an assembly contains all its meshes, including any overlaps. Check interferences before printing. Library bearings and fasteners are simplified for layout, and spur gears approximate the tooth profile. See [component details](docs/cad.md#assemblies-and-standard-parts).
+
+### Prepare a part for engineering review
+
+Open **Engineering** beside Export on a saved version. This workflow runs locally without an agent call.
+
+- **Drawing** generates a dimensioned A3 SVG, a bore schedule and a full-size DXF of one view. Choose the assembly or one positioned component. On desktop, **Save and open in CAD** sends a STEP file to your default STEP application after you choose where to save it.
+- **Checks** screens detected bores, material between holes, edge margins and fit against limits you set. Export the findings as CSV.
+- **Bill of materials** lists component references, quantities, catalog codes and modeled volumes. Add material notes and download the CSV before closing the dialog.
+- **Simulation** runs an optional static study with Gmsh and scikit-fem. [Set up the local solver and read the modeling limits](docs/engineering.md).
+
+### Review a design with Codex or Claude Code
+
+Select **Review & correct** above the prompt for one request. Try “Make a 76 × 38 × 5 mm plate with two 6.5 mm through holes 52 mm apart along X, centered on the plate. Link the hole spacing.”
+
+GhostCAD builds the candidate locally. It sends the selected agent the draft recipe, measurements and four labeled model views (isometric, top, front and right), or the build error if the draft failed. The agent can accept the part or revise it. Review uses up to two extra calls to that same model. Your provider’s usage limits and any API charges apply. Use an image-capable model. **Stop generation** cancels the remaining work.
+
+GhostCAD rechecks each revision against the original dimension targets. Failed checks keep the previous version active. The chat lists the readings and indicates when only local checks ran on a final revision. The agent chooses which supported dimensions to check, and can miss requirements. Inspect the result before using it. See [measurement limits](docs/cad.md#inspection).
+
 ### Edit the steps yourself
+
+When the recipe has named dimensions, **Recipe → Parameters** shows a slider and an exact millimeter input for each. Try **Bore diameter** on the example motor mount. Changing it also resizes the recess, keeping the same radial offset. Choose **Apply changes** to build the new version locally. You can also ask an agent to link dimensions as part of your request.
 
 Open **Recipe** to see how a part is made: a list of named steps, such as a base plate, a rib or a bolt hole. Click a step to see its values and its outline on the part.
 
@@ -103,7 +142,7 @@ The next request sends the agent your edited steps and what you changed. Changes
 3. In **Versions**, compare the two solids by dragging the divider. Select either version to branch from it. The later history remains available.
 4. Open **Export**. STEP contains the solid, STL contains binary triangles in millimeter coordinates, and PNG captures the viewport. **Exploded video** and **X-ray video** are eight-second looping MP4 files in full HD, in your chosen color. Making one takes about 15 seconds on a fast computer and up to four minutes on one with few cores. A GhostCAD project JSON file contains all versions and their messages. Import it from **Projects**.
 
-If a solid fails validation, the previous revision stays active. For a failed CLI-generated build, **Ask … to fix** sends the failed recipe and diagnostic with your request. This uses another agent turn. For a pasted design, **Prepare a repair prompt** lets you review and copy the same information. The stop button cancels the request in the open project. A request also ends after ten minutes. Stopping cannot undo provider usage already incurred.
+If a solid fails validation, the previous revision stays active. For a failed CLI-generated build, **Ask … to fix** sends the failed recipe and diagnostic with your request. This uses another agent turn. For a pasted design, **Prepare a repair prompt** lets you review and copy the same information. The stop button cancels the request in the open project. Each CLI call times out after ten minutes. Stopping cannot undo provider usage already incurred.
 
 | Inspect | Control |
 | --- | --- |
@@ -121,9 +160,9 @@ If a solid fails validation, the previous revision stays active. For a failed CL
 | Steps | Open **Recipe** for the steps or JSON. During a comparison it marks what changed |
 | Full viewport | Use the expand control or hide the chat panel |
 
-An exploded view separates the bodies that a part was joined from, such as a base, an upright and its ribs. A part made of one body, like a plate with holes, has nothing to separate. The exported solid is not affected.
+An exploded view separates assembly components or the bodies that a single part was joined from, such as a base, an upright and its ribs. A part made of one body, like a plate with holes, has nothing to separate. The exported solid is not affected.
 
-Color and display style are preview settings. Point measurements use the displayed mesh and are approximate. The kernel checks for a valid, connected solid. That check does not establish that dimensions match your intent, parts fit together, or a design is ready for manufacturing.
+Color and display style are preview settings. Point measurements use the displayed mesh and are approximate. The kernel checks each component for a valid, connected solid. That check does not establish that dimensions match your intent, parts fit together, or a design is ready for manufacturing.
 
 ## Storage and privacy
 

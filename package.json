@@ -20,13 +20,14 @@
     "start": "node server/index.mjs",
     "package": "npm run build && electron-builder --publish never",
     "test": "node --test test/*.test.mjs",
-    "test:browser": "npm run build && node test/browser.mjs && node test/browser-parallel.mjs && node test/browser-models.mjs && node test/browser-views.mjs && node test/browser-limits.mjs && node test/browser-alternatives.mjs && node test/browser-switching.mjs && node test/browser-steps.mjs",
+    "test:browser": "npm run build && node test/browser.mjs && node test/browser-parallel.mjs && node test/browser-models.mjs && node test/browser-views.mjs && node test/browser-limits.mjs && node test/browser-alternatives.mjs && node test/browser-switching.mjs && node test/browser-steps.mjs && node test/browser-review.mjs && node test/browser-assembly.mjs && node test/browser-engineering.mjs",
     "test:bundle": "npm run build && node test/packaged.mjs",
     "test:desktop": "npm run build && node test/desktop-app.mjs"
   },
   "dependencies": {
     "lucide-react": "0.577.0",
     "mediabunny": "1.66.8",
+    "pdfjs-dist": "6.5.438",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "replicad": "0.23.1",
@@ -51,10 +52,11 @@
       "buildResources": "desktop"
     },
     "files": [
-      "dist/{index.html,app.js,app.css,ghost.svg,kernel.js,samples.js}",
+      "dist/{index.html,app.js,app.css,ghost.svg,kernel.js,samples.js,pdf.min.mjs,pdf.worker.min.mjs}",
       "desktop/*.mjs",
-      "server/{agents,command,http,providers,stream}.mjs",
-      "cad/{conversation,recipe}.mjs",
+      "server/{agents,command,engineering,http,providers,stream}.mjs",
+      "server/solve.py",
+      "cad/{conversation,recipe,path,parameters,checks,library}.mjs",
       "LICENSE",
       "THIRD_PARTY_NOTICES.txt",
       "!node_modules"

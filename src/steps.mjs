@@ -3,7 +3,8 @@
 //
 // An edit is a list of { op, from }, where from is the place of the step in the
 // original recipe. It survives moving and deleting others.
-import { stepName } from '../cad/recipe.mjs'
+import { parameters, precise } from '../cad/parameters.mjs'
+import { isFinish, stepName } from '../cad/recipe.mjs'
 
 export const startEdit = (recipe) => recipe.map((op, from) => ({ op, from }))
 
@@ -17,8 +18,22 @@ const optional = (label, path) => number(label, path, { min: 0, empty: 0 })
 const xyz = (label, path, more) =>
   ['X', 'Y', 'Z'].map((axis, i) => number(label + ' ' + axis, [...path, i], more))
 
+const twisting = [
+  { label: 'Twist', path: ['twist'], unit: '°', empty: 0, min: -720, max: 720 },
+  { label: 'Top scale', path: ['taper'], unit: '×', empty: 1, min: 0.05, max: 20 },
+]
+
 function shapeFields(op) {
   switch (op.type) {
+    case 'gear':
+      return [
+        number('Teeth', ['teeth'], { unit: '', whole: true, min: 18, max: 60 }),
+        length('Module', ['module']),
+        length('Height', ['height']),
+        number('Bore', ['bore'], { min: 0 }),
+      ]
+    case 'hardware':
+      return op.length ? [length('Length', ['length'])] : []
     case 'box':
     case 'slot':
       return [
@@ -30,7 +45,28 @@ function shapeFields(op) {
     case 'sphere':
       return [diameter('Diameter', ['radius'])]
     case 'profile':
-      return [length('Thickness', ['height'])]
+      return [length('Thickness', ['height']), ...twisting]
+    case 'polygon':
+      return [
+        { label: 'Sides', path: ['sides'], unit: '', min: 3, max: 64, whole: true },
+        length('Across flats', ['width']),
+        length('Height', ['height']),
+        ...twisting,
+      ]
+    case 'thread':
+      return [diameter('Diameter', ['radius']), length('Pitch', ['pitch']), length('Height', ['height'])]
+    case 'tube':
+      return [diameter('Diameter', ['radius']), optional('Wall', ['wall']), optional('Bend radius', ['bend'])]
+    case 'shell':
+      return [
+        length('Wall', ['thickness']),
+        {
+          label: 'Open face',
+          path: ['plane'],
+          options: ['XY', 'XZ', 'YZ'].map((plane) => [plane, plane]),
+        },
+        number('Plane offset', ['offset']),
+      ]
     case 'fillet':
     case 'chamfer':
       return [
@@ -67,6 +103,8 @@ const pointFields = (op) =>
     ),
   )
 
+const pathFields = (op) => (op.path ?? []).flatMap((_, i) => xyz('Point ' + (i + 1), ['path', i]))
+
 const sectionFields = (op) =>
   (op.sections ?? []).flatMap((section, i) => {
     const name = 'Section ' + (i + 1) + ' '
@@ -102,33 +140,42 @@ function patternFields({ repeat }) {
   ]
 }
 
+// A thread can only have its ends beveled, and a tube has no edges to finish.
+const edgeFields = ({ type }) =>
+  type === 'tube'
+    ? []
+    : [optional('Bevel', ['bevel']), ...(type === 'thread' ? [] : [optional('Round', ['round'])])]
+
 // The values of a step that people can change, in groups with a heading.
 export function stepFields(op) {
-  const finish = op.type === 'fillet' || op.type === 'chamfer'
   const groups = [
     ['Size', shapeFields(op)],
-    ['Points', pointFields(op)],
+    ['Points', [...pointFields(op), ...pathFields(op)]],
     ['Sections', sectionFields(op)],
-    ...(finish
+    ...(isFinish(op)
       ? []
       : [
           ['Position', xyz('Position', ['at'], { empty: 0 })],
           ['Rotation', xyz('Rotation', ['rotate'], { empty: 0, unit: '°' })],
-          ['Pattern', patternFields(op)],
-          ['Edges', [optional('Bevel', ['bevel']), optional('Round', ['round'])]],
-          [
-            'Material',
-            [
-              {
-                label: 'Material',
-                path: ['cut'],
-                options: [
-                  ['add', 'Adds material'],
-                  ['cut', 'Removes material'],
+          ...(['component', 'step', 'gear', 'hardware'].includes(op.type)
+            ? []
+            : [
+                ['Pattern', patternFields(op)],
+                ['Edges', edgeFields(op)],
+                [
+                  'Material',
+                  [
+                    {
+                      label: 'Material',
+                      path: ['cut'],
+                      options: [
+                        ['add', 'Adds material'],
+                        ['cut', 'Removes material'],
+                      ],
+                    },
+                  ],
                 ],
-              },
-            ],
-          ],
+              ]),
         ]),
   ]
   return groups
@@ -179,6 +226,10 @@ function change(op, { path, factor = 1, empty }, value) {
     if (value) next.offset ??= 0
     else delete next.offset
   }
+  if (next.links)
+    for (const path of Object.keys(next.links)) {
+      if (read(next, path.split('.')) === undefined) delete next.links[path]
+    }
   return next
 }
 
@@ -196,7 +247,23 @@ export function identical(items, index) {
   return items.flatMap(({ op }, i) => (i !== index && shape(op) === wanted ? [i] : []))
 }
 
+export function adjustParameter(items, group, value) {
+  const next = [...items]
+  for (const { index, keys, scale, offset } of group.targets) {
+    const op = structuredClone(next[index].op)
+    read(op, keys.slice(0, -1))[keys.at(-1)] = precise(value * scale + offset)
+    next[index] = { ...next[index], op }
+  }
+  return next
+}
+
 export function editStep(items, index, field, value, together = false) {
+  const link = items[index].op.links?.[field.path.join('.')]
+  if (link) {
+    const [name, scale, offset = 0] = link
+    const group = parameters(items.map((item) => item.op)).find((p) => p.name === name)
+    return adjustParameter(items, group, (value / (field.factor ?? 1) - offset) / scale)
+  }
   const others = together && !own.has(field.path[0]) ? identical(items, index) : []
   return items.map((item, i) =>
     i === index || others.includes(i) ? { ...item, op: change(item.op, field, value) } : item,
@@ -208,6 +275,8 @@ export function editStep(items, index, field, value, together = false) {
 export function editedOperation({ op }) {
   if (op.repeat?.count !== 1) return op
   const { repeat, ...single } = op
+  if (op.links)
+    single.links = Object.fromEntries(Object.entries(op.links).filter(([key]) => !key.startsWith('repeat.')))
   return single
 }
 

@@ -1,7 +1,7 @@
 import init from 'replicad-opencascadejs'
 import wasmBinary from 'replicad-opencascadejs/src/replicad_single.wasm'
 import { setOC } from 'replicad'
-import { buildPart, buildPieces, inspect, exportPart } from './engine.mjs'
+import { runCAD } from './assembly.mjs'
 import { paint } from '../src/canvas.mjs'
 import { filmFrame, frames, prepareFilm } from '../src/film.mjs'
 
@@ -31,23 +31,21 @@ self.onmessage = async ({ data }) => {
   try {
     if (scene || frame !== undefined) return drawFrame(data)
     setOC(await init({ wasmBinary, print: () => {} }))
-    if (format === 'pieces') {
-      const pieces = buildPieces(recipe)
-      return self.postMessage({ pieces }, pieces.flatMap(buffers))
-    }
-    const solid = buildPart(recipe)
-    if (format) self.postMessage({ blob: exportPart(solid, format) })
-    else {
-      const part = inspect(solid)
-      self.postMessage({ part }, buffers(part))
-    }
+    const result = await runCAD(recipe, format, data.source)
+    self.postMessage(
+      result,
+      result.pieces ? result.pieces.flatMap(buffers) : result.part ? buffers(result.part) : [],
+    )
   } catch (e) {
     self.postMessage({
-      error: /^(Operation|Invalid solid|Disconnected|The result)/.test(e?.message)
-        ? e.message
-        : scene || frame !== undefined
-          ? 'Could not draw the video.'
-          : 'Could not build a solid. Check the dimensions and overlapping features.',
+      error:
+        format?.view !== undefined
+          ? 'Could not project this geometry. Try an individual component.'
+          : /^(STEP|Operation|Invalid solid|Disconnected|The result)/.test(e?.message)
+            ? e.message
+            : scene || frame !== undefined
+              ? 'Could not draw the video.'
+              : 'Could not build a solid. Check the dimensions and overlapping features.',
     })
   }
 }

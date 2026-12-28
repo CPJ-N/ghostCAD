@@ -26,8 +26,16 @@ export function motorMount({ reinforced = true, bore = 40, bolts = 6 } = {}) {
       bevel: 1.25,
     },
     cylinder('Hub', 28, 23, [0, 13, 57], { rotate: [90, 0, 0], bevel: 1 }),
-    cylinder('Center bore', bore / 2, 40, [0, 12, 57], { rotate: [90, 0, 0], cut: true }),
-    cylinder('Bore recess', bore / 2 + 2.5, 6, [0, 1, 57], { rotate: [90, 0, 0], cut: true }),
+    cylinder('Center bore', bore / 2, 40, [0, 12, 57], {
+      links: { radius: ['Bore diameter', 0.5] },
+      rotate: [90, 0, 0],
+      cut: true,
+    }),
+    cylinder('Bore recess', bore / 2 + 2.5, 6, [0, 1, 57], {
+      links: { radius: ['Bore diameter', 0.5, 2.5] },
+      rotate: [90, 0, 0],
+      cut: true,
+    }),
   ]
   let slot = 0
   for (const x of [-57, 57])
@@ -90,6 +98,12 @@ export function flange({ diameter = 100, bore = 32, bolts = 6, thickness = 12 } 
 export function plate({ width = 100, depth = 70, thickness = 8, hole = 6 } = {}) {
   const recipe = [
     box('Plate', [width, depth, thickness], [0, 0, thickness / 2], {
+      links: {
+        'size.0': ['Plate width', 1],
+        'size.1': ['Plate depth', 1],
+        'size.2': ['Thickness', 1],
+        'at.2': ['Thickness', 0.5],
+      },
       corner: Math.min(width, depth) / 10,
       bevel: 0.6,
     }),
@@ -97,7 +111,16 @@ export function plate({ width = 100, depth = 70, thickness = 8, hole = 6 } = {})
   for (const x of [-width * 0.38, width * 0.38])
     for (const y of [-depth * 0.35, depth * 0.35])
       recipe.push(
-        cylinder('Hole ' + recipe.length, hole / 2, thickness + 4, [x, y, thickness / 2], { cut: true }),
+        cylinder('Hole ' + recipe.length, hole / 2, thickness + 4, [x, y, thickness / 2], {
+          cut: true,
+          links: {
+            radius: ['Hole diameter', 0.5],
+            height: ['Thickness', 1, 4],
+            'at.2': ['Thickness', 0.5],
+            'at.0': ['Plate width', Math.sign(x) * 0.38],
+            'at.1': ['Plate depth', Math.sign(y) * 0.35],
+          },
+        }),
       )
   return recipe
 }

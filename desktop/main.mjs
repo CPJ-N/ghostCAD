@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises'
 import { app, BrowserWindow, dialog, Menu, protocol, session, shell } from 'electron'
 import * as providers from '../server/providers.mjs'
 import { createPage, origin } from './page.mjs'
@@ -28,6 +29,19 @@ const page = createPage({
   listProviders: afterLocating(() => providers.listProviders()),
   listModels: afterLocating((id) => providers.listModels(id)),
   generate: afterLocating(providers.generate),
+  async openCAD(step) {
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: 'Save STEP and open in the default CAD app',
+      defaultPath: 'GhostCAD.step',
+      filters: [{ name: 'STEP', extensions: ['step', 'stp'] }],
+    })
+    if (canceled) return { canceled }
+    if (!/\.ste?p$/i.test(filePath)) throw new Error('Choose a .step or .stp file.')
+    await writeFile(filePath, step)
+    if (await shell.openPath(filePath))
+      throw new Error('Saved STEP. Set a default CAD app for STEP files to open it automatically.')
+    return { opened: true }
+  },
 })
 
 function openWindow() {

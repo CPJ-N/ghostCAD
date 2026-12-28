@@ -50,6 +50,10 @@ for (const source of [bundle, window.ghostWorker]) {
   const result = await run(source, { recipe })
   assert(!result.error, result.error)
   assert.equal(result.part.dimensions.map(Math.round).join(','), '100,100,10')
+  const metrics = await run(source, { recipe, format: 'engineering' })
+  assert.equal(metrics.report.parts.length, 1)
+  const sheet = await run(source, { recipe, format: { view: 0 } })
+  assert.equal(sheet.report.views.length, 3)
   const exported = await run(source, { recipe, format: 'step' })
   assert.match(await exported.blob.text(), /^ISO-10303-21;/)
 }

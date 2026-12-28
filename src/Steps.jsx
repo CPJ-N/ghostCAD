@@ -2,8 +2,10 @@
 import { useEffect, useState } from 'react'
 import { ArrowDown, ArrowUp, Braces, Check, Copy as CopyIcon, Eye, EyeOff, Trash2 } from 'lucide-react'
 import { describeOperation, diffRecipes } from '../cad/recipe.mjs'
+import { parameters } from '../cad/parameters.mjs'
 import { IconButton } from './controls.jsx'
 import {
+  adjustParameter,
   editedOperation,
   editStep,
   identical,
@@ -91,7 +93,10 @@ function StepForm({ items, index, setItems, apply, together, setTogether }) {
   const { op } = items[index]
   // Preserve the trailing space between keystrokes while keeping the saved name trimmed.
   const [typedName, setTypedName] = useState(null)
-  const others = identical(items, index).length
+  const boundary = op.type === 'component'
+  const others = boundary ? 0 : identical(items, index).length
+  const end = items.findIndex((item, i) => i > index && item.op.type === 'component')
+  const afterGroup = end === -1 ? items.length : end
   const change = (field, value) => setItems(editStep(items, index, field, value, together))
   return (
     <form
@@ -114,29 +119,43 @@ function StepForm({ items, index, setItems, apply, together, setTogether }) {
           onBlur={() => setTypedName(null)}
         />
         <IconButton
+          disabled={op.type === 'component'}
           title={op.off ? 'Turn on' : 'Turn off'}
           onClick={() => change({ path: ['off'] }, !op.off)}
         >
           {op.off ? <EyeOff size={15} /> : <Eye size={15} />}
         </IconButton>
-        <IconButton title="Move up" disabled={!index} onClick={() => setItems(moveStep(items, index, -1))}>
+        <IconButton
+          title="Move up"
+          disabled={!index || boundary || items[index - 1].op.type === 'component'}
+          onClick={() => setItems(moveStep(items, index, -1))}
+        >
           <ArrowUp size={15} />
         </IconButton>
         <IconButton
           title="Move down"
-          disabled={index === items.length - 1}
+          disabled={boundary || index === items.length - 1 || items[index + 1].op.type === 'component'}
           onClick={() => setItems(moveStep(items, index, 1))}
         >
           <ArrowDown size={15} />
         </IconButton>
         <IconButton
-          title="Delete step"
-          disabled={items.length < 2}
-          onClick={() => setItems(removeStep(items, index))}
+          title={boundary ? 'Remove component and its steps' : 'Delete step'}
+          disabled={boundary ? index === 0 && afterGroup === items.length : items.length < 2}
+          onClick={() =>
+            setItems(
+              boundary ? [...items.slice(0, index), ...items.slice(afterGroup)] : removeStep(items, index),
+            )
+          }
         >
           <Trash2 size={15} />
         </IconButton>
       </div>
+      {op.links && (
+        <small className="linkNote">
+          Linked to {[...new Set(Object.values(op.links).map((link) => link[0]))].join(', ')}
+        </small>
+      )}
       {others > 0 && (
         <label className="together">
           <input type="checkbox" checked={together} onChange={(e) => setTogether(e.target.checked)} />
@@ -167,6 +186,49 @@ function StepText({ op, tags }) {
         {info.detail ? ' · ' + info.detail : ''}
       </small>
     </div>
+  )
+}
+
+function Parameter({ group, change }) {
+  const { name, value, targets } = group
+  const [start] = useState(value)
+  const range = Math.max(1, Math.abs(start) * 0.5)
+  return (
+    <div className="parameter">
+      <div>
+        <strong>{name}</strong>
+        <small>{targets.length === 1 ? '1 field' : targets.length + ' linked fields'}</small>
+        <input
+          aria-label={name + ' slider'}
+          type="range"
+          min={start - range}
+          max={start + range}
+          step="any"
+          value={value}
+          onChange={(e) => change(Number(Number(e.target.value).toFixed(2)))}
+        />
+      </div>
+      <NumberField label="mm" field={{ value, label: name + ' in mm' }} onChange={change} />
+    </div>
+  )
+}
+
+function Parameters({ items, setItems, disabled }) {
+  const groups = parameters(items.map((item) => item.op))
+  if (!groups.length) return null
+  return (
+    <details className="parameters" open>
+      <summary>Parameters</summary>
+      <fieldset className="plain" disabled={disabled}>
+        {groups.map((group) => (
+          <Parameter
+            key={group.name}
+            group={group}
+            change={(value) => setItems(adjustParameter(items, group, value))}
+          />
+        ))}
+      </fieldset>
+    </details>
   )
 }
 
@@ -228,6 +290,7 @@ export function StepList({
           </IconButton>
         </div>
       </div>
+      {!raw && !diff && <Parameters key={version.id} {...{ items, setItems, disabled }} />}
       {raw ? (
         <pre className="recipeJson">{json}</pre>
       ) : diff ? (
@@ -250,6 +313,7 @@ export function StepList({
                 key={version.id + item.from}
                 className={
                   'recipeOp step' +
+                  (item.op.type === 'component' ? ' boundary' : '') +
                   (active ? ' open' : '') +
                   (item.op.off ? ' off' : '') +
                   (failed === i ? ' failed' : '')

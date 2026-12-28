@@ -174,3 +174,106 @@ test('unsupported geometry fields are rejected instead of silently building an u
   assert.throws(() => validateRecipe([box, { type: 'chamfer', offset: 2, radius: 1 }]), /requires a plane/)
   assert.throws(() => validateRecipe([{ type: 'toString' }]), /unknown shape/)
 })
+
+test('polygons, and extrusions that twist or taper', () => {
+  const hex = { type: 'polygon', sides: 6, width: 18, height: 8 }
+  const area = (6 * 9 * 9) / Math.sqrt(3)
+  const part = inspect(buildPart([hex]))
+  near(part.volume, area * 8, 1e-3)
+  // Flats face Y, corners point along X.
+  near(part.dimensions[1], 18, 1e-3)
+  near(part.dimensions[0], 36 / Math.sqrt(3), 1e-3)
+  // Turning does not change how much material there is.
+  near(inspect(buildPart([{ ...hex, twist: 60 }])).volume, area * 8, 0.5)
+  near(inspect(buildPart([{ ...hex, taper: 0.5 }])).volume, (area * 8 * 1.75) / 3, 0.1)
+  const points = [
+    [-15, -10],
+    [15, -10],
+    [15, 10],
+    [-15, 10],
+  ]
+  const twisted = { type: 'profile', points, height: 40, twist: 90 }
+  const { volume, dimensions } = inspect(buildPart([twisted]))
+  near(volume, 24000, 5)
+  near(dimensions[2], 40, 1e-3)
+  assert.throws(() => validateRecipe([{ ...hex, sides: 2 }]), /sides/)
+  assert.throws(() => validateRecipe([{ ...hex, twist: 721 }]), /twist/)
+  assert.throws(() => validateRecipe([{ ...hex, taper: 0 }]), /taper/)
+})
+
+test('a bolt and a nut have real threads that survive STEP', async () => {
+  const thread = { type: 'thread', radius: 6, pitch: 1.75, height: 16, bevel: 1, at: [0, 0, 11] }
+  const bolt = buildPart([{ type: 'polygon', sides: 6, width: 18, height: 7.5 }, thread])
+  const part = inspect(bolt)
+  near(part.dimensions[2], 22.75, 1e-3)
+  near(measureVolume(await importSTEP(exportPart(bolt, 'step'))), part.volume, 0.01)
+  // One pitch of an ISO thread, between its root and its crest.
+  const rod = inspect(buildPart([{ type: 'thread', radius: 6, pitch: 1.75, height: 16 }]))
+  near(rod.dimensions[0], 12, 0.15)
+  const [root, crest] = [6 - 0.6134 * 1.75, 6].map((r) => Math.PI * r * r * 16)
+  assert(rod.volume > root * 1.1 && rod.volume < crest * 0.95)
+  const nut = [
+    { type: 'polygon', sides: 6, width: 18, height: 10 },
+    { type: 'thread', radius: 6.2, pitch: 1.75, height: 14, cut: true },
+  ]
+  const block = inspect(buildPart(nut.slice(0, 1))).volume
+  const hole = block - inspect(buildPart(nut)).volume
+  assert(hole > Math.PI * 5.13 ** 2 * 10 && hole < Math.PI * 6.2 ** 2 * 10)
+  // A shank of the same size, and a cylinder that runs into the flanks.
+  const shank = { type: 'cylinder', radius: 6, height: 20, at: [0, 0, -6] }
+  assert(inspect(buildPart([shank, thread])).volume > 0)
+  const core = { ...shank, radius: 5.5, at: [0, 0, 0] }
+  assert.throws(() => validateRecipe([core, thread]), /Operation 2: the thread already includes its core/)
+  const lying = [core, thread].map((op) => ({ ...op, at: [0, 0, 0], rotate: [90, 0, 0] }))
+  assert.throws(() => validateRecipe(lying), /radius 4.87 or less/)
+  validateRecipe([{ ...core, radius: 4.8 }, thread])
+  validateRecipe([{ ...core, off: true }, shank, thread])
+  validateRecipe([{ ...core, at: [20, 0, 0] }, thread])
+  validateRecipe([{ ...core, rotate: [90, 0, 0] }, thread])
+  assert.throws(() => validateRecipe([{ ...thread, height: 100 }]), /40 turns/)
+  assert.throws(() => validateRecipe([{ ...thread, pitch: 9 }]), /pitch too large/)
+  assert.throws(() => validateRecipe([{ ...thread, round: 1, bevel: undefined }]), /bevel to chamfer/)
+})
+
+test('tubes follow a path in space, with bends and a hollow inside', () => {
+  const path = [
+    [0, 0, 0],
+    [0, 0, 40],
+    [30, 0, 40],
+    [30, 30, 40],
+  ]
+  // Pappus: the section times the length of the centerline, for any bend.
+  const length = 40 + 30 + 30 - 2 * (20 - (Math.PI / 2) * 10)
+  const bar = { type: 'tube', path, radius: 4, bend: 10 }
+  near(inspect(buildPart([bar])).volume, Math.PI * 16 * length, 1)
+  near(inspect(buildPart([{ ...bar, wall: 1 }])).volume, Math.PI * 7 * length, 1)
+  assert(inspect(buildPart([{ type: 'tube', path, radius: 4 }])).volume > Math.PI * 16 * 90)
+  // A run that is used up by the bends at both ends.
+  const tight = { ...bar, path: path.map((p) => p.map((v) => (v === 30 ? 20 : v))) }
+  assert(inspect(buildPart([tight])).volume > 0)
+  assert.throws(() => validateRecipe([{ ...bar, bend: 16 }]), /too short for its bends/)
+  assert.throws(() => validateRecipe([{ ...bar, bend: 3 }]), /larger than the tube/)
+  assert.throws(() => validateRecipe([{ ...bar, wall: 4 }]), /wall/)
+  assert.throws(() => validateRecipe([{ ...bar, path: [path[0], path[1], path[0]] }]), /turns back/)
+  assert.throws(() => validateRecipe([{ ...bar, path: [path[0], path[0]] }]), /path/)
+})
+
+test('a part can be hollowed, and a hollow that cannot be made says why', () => {
+  const shell = { type: 'shell', thickness: 2, plane: 'XY', offset: 5 }
+  const part = inspect(buildPart([box, shell]))
+  near(part.volume, 50 * 40 * 10 - 46 * 36 * 8, 1e-2)
+  part.dimensions.forEach((v, i) => near(v, box.size[i], 1e-3))
+  // Bosses that come later stay solid.
+  const boss = { type: 'cylinder', radius: 4, height: 8, at: [0, 0, 0] }
+  near(inspect(buildPart([box, shell, boss])).volume, part.volume + Math.PI * 16 * 7, 1e-2)
+  // The walls follow a tapered and twisted body.
+  const vase = { type: 'polygon', sides: 6, width: 50, height: 80, twist: 45, taper: 1.3 }
+  const solid = inspect(buildPart([vase])).volume
+  const hollow = inspect(buildPart([vase, { ...shell, offset: 40 }])).volume
+  assert(hollow < solid * 0.25 && hollow > solid * 0.1)
+  assert.throws(() => buildPart([box, { ...shell, offset: 4 }]), /Operation 2 \(shell\).*No flat face/)
+  assert.throws(() => buildPart([box, { ...shell, thickness: 30 }]), /Operation 2 \(shell\).*thinner/)
+  assert.throws(() => validateRecipe([shell]), /existing body/)
+  assert.throws(() => validateRecipe([box, { ...shell, cut: true }]), /unsupported field cut/)
+  assert.throws(() => validateRecipe([box, { type: 'shell', thickness: 2 }]), /open face/)
+})

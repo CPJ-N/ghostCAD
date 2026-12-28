@@ -2418,3 +2418,385 @@ dialog summary {
 .modelRow .item .modelLimit {
   color: var(--warning);
 }
+
+.reviewChoice {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+  margin: 0 4px 9px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.reviewChoice input {
+  margin: 0;
+  align-self: flex-start;
+  margin-top: 3px;
+}
+.reviewChoice small,
+.parameter small,
+.linkNote,
+.inspection {
+  color: var(--muted);
+  font-size: 12px;
+}
+.reviewChoice small,
+.parameter small {
+  margin-left: 7px;
+}
+.reviewChoice .reviewDetail {
+  display: block;
+  margin: 3px 0 0;
+}
+.inspection {
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.parameters {
+  background: var(--soft);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.parameters summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.parameter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 75px;
+  gap: 16px;
+  align-items: center;
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+.parameter strong {
+  font-weight: 500;
+}
+.parameter input[type='range'] {
+  width: 100%;
+  display: block;
+  margin: 4px 0;
+  cursor: pointer;
+}
+.parameter .numberField {
+  display: flex;
+  align-items: center;
+  flex-direction: row-reverse;
+  gap: 4px;
+}
+.parameter .numberField input {
+  background: var(--surface);
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--border);
+  padding: 5px;
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 12px;
+}
+.parameter input[aria-invalid='true'] {
+  border-color: var(--warning-border);
+}
+
+.libraryAction {
+  width: 100%;
+  margin-bottom: 12px;
+  gap: 8px;
+}
+.library,
+.library label,
+.assembly {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.library label {
+  font-size: 12px;
+  gap: 4px;
+  color: var(--sub);
+}
+.library input,
+.library select,
+.assembly input {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  padding: 7px 9px;
+  font-size: 13px;
+  border-radius: 7px;
+  min-width: 0;
+  width: 100%;
+}
+.library .dimensions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.library .dimensions:empty {
+  display: none;
+}
+.library small,
+.assembly small,
+.drawingPreview small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.library [role='alert'],
+.assembly .problem {
+  color: var(--warning);
+}
+.assembly {
+  background: var(--soft);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.assembly summary {
+  font-weight: 600;
+  cursor: pointer;
+  margin-bottom: 6px;
+}
+.assembly > div,
+.assembly section div,
+.assembly label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.assembly input {
+  width: 84px;
+}
+.assembly section {
+  max-height: 150px;
+  overflow-y: auto;
+  margin: 8px 0;
+  font-variant-numeric: tabular-nums;
+}
+.assembly section div {
+  padding: 3px 0;
+}
+.drawingPreview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  background: var(--soft);
+  padding: 8px;
+  border-radius: 10px;
+}
+.drawingPreview img {
+  width: 66px;
+  height: 60px;
+  object-fit: contain;
+  border-radius: 5px;
+  background: white;
+}
+.drawingPreview div {
+  min-width: 0;
+  flex: 1;
+  font-size: 12px;
+}
+.drawingPreview strong,
+.drawingPreview small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drawingPreview button {
+  font-size: 12px;
+  padding: 2px 5px;
+}
+.drawingPreview button:disabled {
+  opacity: 0.4;
+}
+.drawingDialog {
+  width: min(1000px, 96vw);
+}
+.drawingDialog img {
+  display: block;
+  max-height: 70dvh;
+  max-width: 100%;
+  margin: auto;
+}
+.recipeOp.boundary {
+  margin-top: 8px;
+  background: var(--soft);
+}
+
+.engineeringButton,
+.engineering button {
+  gap: 7px;
+}
+.engineeringButton {
+  height: 33px;
+  padding: 0 10px;
+}
+dialog.engineering {
+  width: min(910px, calc(100vw - 26px));
+  font-variant-numeric: tabular-nums;
+}
+.engTabs,
+.engRow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+.engTabs {
+  border-bottom: 1px solid var(--line);
+  margin: 0 0 18px;
+  gap: 0;
+}
+.engTabs button {
+  color: var(--muted);
+  padding: 10px 13px;
+  border-bottom: 2px solid transparent;
+  font-size: 13px;
+}
+.engTabs button[aria-pressed='true'] {
+  border-color: var(--ink);
+  color: var(--ink);
+  font-weight: 600;
+}
+.engTabs button:hover {
+  background: var(--soft);
+}
+.engRow:not(.engExports) > :first-child {
+  margin-right: auto;
+}
+.engExports button:last-child {
+  margin-left: auto;
+}
+.engTabs button {
+  border-radius: 0;
+}
+.engineering select,
+.engineering input {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  min-width: 0;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 9px;
+}
+.engineering select {
+  max-width: min(100%, 320px);
+}
+.engSheet {
+  display: block;
+  overflow: auto;
+  width: 100%;
+  max-height: 52dvh;
+  background: var(--soft);
+  padding: 10px;
+  border-radius: 9px;
+  cursor: zoom-in;
+}
+.engSheet img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 48dvh;
+  object-fit: contain;
+}
+.engSheet.enlarged {
+  cursor: zoom-out;
+}
+.engSheet.enlarged img {
+  width: 1260px;
+  max-height: none;
+}
+.engFields {
+  display: grid;
+  gap: 13px;
+  grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
+  margin: 18px 0;
+}
+.engFields label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.engineering fieldset {
+  border: 0;
+  margin: 15px 0 0;
+  padding: 0;
+  min-width: 0;
+}
+.engTable {
+  overflow: auto;
+  max-height: 42dvh;
+}
+.engTable table {
+  width: 100%;
+  font-size: 13px;
+  border-collapse: collapse;
+  text-align: left;
+}
+.engTable :is(th, td) {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  min-width: 55px;
+}
+.engTable th {
+  font-weight: 550;
+  background: var(--soft);
+}
+.engTable input {
+  width: 140px;
+}
+.engTable td div {
+  color: var(--muted);
+}
+.engResult {
+  padding: 16px 18px;
+  border-radius: 9px;
+  background: var(--soft);
+}
+.engineering pre {
+  overflow: auto;
+  user-select: text;
+}
+.engineering p.warning {
+  color: var(--warning);
+}
+@media (max-width: 1180px) {
+  .engineeringButton span {
+    display: none;
+  }
+  .engineeringButton {
+    padding: 0 7px;
+  }
+}
+@media (max-width: 600px) {
+  .engTabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .engTabs button {
+    padding: 8px 2px;
+  }
+  .engFields {
+    grid-template-columns: 1fr 1fr;
+  }
+  .engFields label {
+    min-width: 0;
+  }
+  .engRow {
+    gap: 6px;
+  }
+  .engRow button {
+    padding: 0 9px;
+  }
+}
