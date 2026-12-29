@@ -1,24 +1,37 @@
+import { MAX_COMPONENTS } from './recipe.mjs'
+
 // Targets are fixed before the first build. A revision cannot relax its own tests.
 const validLength = (n) => Number.isFinite(n) && n > 0 && n <= 20000
 const axes = 'XYZ'
 export function validateChecks(checks) {
   if (!Array.isArray(checks) || checks.length > 16) throw new Error('Expected up to 16 dimension checks.')
   return checks.map(
-    ({ axis, size, diameter, count, spacing, through, centers, between, minGap, component }) => {
+    ({ axis, size, diameter, count, spacing, through, centers, between, minGap, component, volume, area, tolerance }) => {
       if (between !== undefined) {
         if (
           !Array.isArray(between) ||
           between.length !== 2 ||
           between[0] === between[1] ||
-          !between.every((n) => Number.isInteger(n) && n >= 1 && n <= 12) ||
+          !between.every((n) => Number.isInteger(n) && n >= 1 && n <= MAX_COMPONENTS) ||
           !validLength(minGap)
         )
           throw new Error('Expected two part numbers and a positive gap.')
         return { between, minGap }
       }
-      if (component !== undefined && (!Number.isInteger(component) || component < 1 || component > 12))
+      if (
+        component !== undefined &&
+        (!Number.isInteger(component) || component < 1 || component > MAX_COMPONENTS)
+      )
         throw new Error('Invalid component number.')
       const scope = component ? { component } : {}
+      if (volume !== undefined || area !== undefined) {
+        const target = volume ?? area
+        if (!Number.isFinite(target) || target <= 0 || target > 1e12)
+          throw new Error('Expected a positive volume or area target.')
+        if (tolerance !== undefined && (!Number.isFinite(tolerance) || tolerance <= 0 || tolerance > 1))
+          throw new Error('Expected a relative tolerance in (0, 1].')
+        return { ...(volume !== undefined ? { volume } : { area }), ...(tolerance ? { tolerance } : {}), ...scope }
+      }
       if (typeof axis !== 'string' || !/^[XYZ]$/.test(axis)) throw new Error('Invalid measurement axis.')
       if (validLength(size)) return { axis, size, ...scope }
       if (
@@ -90,6 +103,9 @@ export function measure(part, checks, prompt) {
     between,
     minGap,
     component,
+    volume,
+    area,
+    tolerance,
   } of checks) {
     if (between) {
       const pair = part.pairs?.find((p) => between.includes(p.i + 1) && between.includes(p.j + 1))
@@ -107,6 +123,19 @@ export function measure(part, checks, prompt) {
       continue
     }
     const prefix = component ? 'Part ' + component + ' ' : ''
+
+    if (volume !== undefined || area !== undefined) {
+      const isVol = volume !== undefined
+      const actual = isVol ? part.volume : part.area
+      const target = isVol ? volume : area
+      const unit = isVol ? ' mm³' : ' mm²'
+      const tol = tolerance ?? 0.005
+      const text = prefix + (isVol ? 'Volume ' : 'Area ') + round(actual) + unit
+      readings.push(text)
+      if (!Number.isFinite(actual) || Math.abs(actual - target) > Math.max(0.01, target * tol))
+        failures.push(text + ', expected ' + target + unit)
+      continue
+    }
 
     if (size) {
       record(

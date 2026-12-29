@@ -108,7 +108,16 @@ export function components(recipe) {
   const groups = []
   for (const [index, op] of recipe.entries()) {
     if (op.type === 'component')
-      groups.push({ header: op, name: op.name || 'Part ' + (groups.length + 1), start: index + 1, ops: [] })
+      groups.push({
+        header: op,
+        name: op.name || 'Part ' + (groups.length + 1),
+        group: op.group,
+        material: op.material,
+        of: op.of,
+        repeat: op.repeat,
+        start: index + 1,
+        ops: [],
+      })
     else {
       if (!groups.length) groups.push({ name: op.name || 'Part 1', start: 0, ops: [] })
       groups.at(-1).ops.push(op)

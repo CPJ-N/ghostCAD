@@ -29,14 +29,18 @@ Millimeters, degrees, Z up. The first feature creates the body. Subsequent featu
 | `slot`              | Obround `size: [x,y,z]` centered on the origin. The longer XY dimension sets the slot axis                                                                                                                                |
 | `cylinder`          | `radius`, `height`, centered, axis along Z                                                                                                                                                                                |
 | `sphere`            | `radius`, centered                                                                                                                                                                                                        |
-| `profile`           | `points` in XY, `height` centered about Z zero. The outline closes automatically. `profile` and `polygon` take an optional `twist` in degrees from bottom to top, and `taper`, the size of the top relative to the bottom |
+| `profile`           | `points` in XY, `height` centered about Z zero. Supports lines `[x,y]`, arcs `[x,y,viaX,viaY]`, cubic Beziers `[x,y,c1x,c1y,c2x,c2y]`, `smooth: true` closed splines, inner `holes`, `twist` and `taper`                  |
 | `polygon`           | Regular polygon with `sides` (3–64) and `width` across the flats, extruded by `height`. A corner points along +X                                                                                                          |
-| `revolve`           | `points` in the radius/Z plane. The closed profile revolves once around Z                                                                                                                                                 |
-| `loft`              | 2–12 `sections` in increasing Z. Each has `z`, optional `center: [x,y]`, and either `radius` or `size: [x,y]` with optional `corner`. Set `ruled: true` for straight spans                                                |
+| `revolve`           | `points` in the radius/Z plane (lines, arcs, Beziers or `smooth: true`). Revolves around Z by optional `angle` in `(0, 360]`                                                                                              |
+| `loft`              | 2–24 `sections` with `radius`, `size` (+optional `corner`) or arbitrary 2D `points` (+`smooth`). Use increasing `z` (+`center`) or 3D oriented planes (`at`, `rotate`). Set `ruled: true` for straight spans                |
+| `sweep`             | Variable- or constant-section 3D sweep along a `path` (2–80 points; `smooth: true` BSpline or polyline with `bend`). `sections` (1–16) support `t`, `radius`/`size`/`points`, `offset`, `rotate`, and optional `wall`       |
+| `sheet`             | Sheet metal blank (`size`, `thickness`, `bendRadius`, `kFactor`) with bent `flanges` (+X/-X/+Y/-Y, up/down, 1–175°, flange cutouts), formed `louvers`, base `cutouts` (`hole`/`rect`/`slot`/`keyhole`) and flat patterns    |
 | `thread`            | ISO metric 60° right-hand thread along Z with outside `radius`, `pitch` and `height`. A solid rod, or a threaded hole with `"cut": true`. Optional `bevel` chamfers the ends                                              |
 | `tube`              | Round bar of `radius` along a 3D `path` of 2–40 points. Optional `bend` is the centerline radius at corners. Optional `wall` makes it hollow                                                                              |
-| `shell`             | Hollows the existing solid to walls of `thickness`, open at the flat faces in `plane` at `offset`                                                                                                                         |
-| `fillet`, `chamfer` | Finish edges of the existing solid with `radius`. Filter by `direction` (X, Y or Z), or `plane` (XY, YZ, XZ) at a signed `offset` along the remaining positive axis                                                       |
+| `shell`             | Hollows the existing solid to walls of `thickness`, open at `plane`+`offset`, `near: [x,y,z]`, or a multi-face `open` list                                                                                                |
+| `mirror`            | Mirrors the existing solid across `plane` (`XY`, `XZ` or `YZ`) at `offset` (default `0`). `keep: true` (default) fuses the symmetric copy; `keep: false` replaces                                                         |
+| `draft`             | Applies a mold/casting draft `angle` (`±(0,45)°`) to side faces relative to neutral `plane` at `offset`, with optional `box` filter                                                                                       |
+| `fillet`, `chamfer` | Finish edges of the existing solid with `radius`. Filter by `direction`, `plane`+`offset`, `box`, `near` (+`within`), or `curve` (`line`/`circle`/`ellipse`/`spline`)                                                     |
 
 A profile starts at an XY pair. A subsequent point `[x,y]` ends a line. A point `[endX,endY,viaX,viaY]` ends a circular arc passing through the via point. Omit the closing duplicate point.
 
@@ -48,13 +52,13 @@ Hollow a part before adding bosses, ribs, holes and small rounded edges.
 
 A primitive may have a `round` or `bevel` before joining. Apply `rotate: [rx,ry,rz]` about the origin in X, Y, Z order, followed by `at: [x,y,z]`. A pattern repeats the placed feature, including its orientation. A linear pattern has `repeat: {count, step: [dx,dy,dz]}`. A polar pattern has `repeat: {count, axis, center, angle}`, where center defaults to the origin and angle defaults to 360/count. Count includes the original.
 
-Limits include 100 operations after expanding patterns, 64 instances per pattern, 600 profile vertices in total, 180 per outline, 40 turns of thread in a part, coordinate magnitudes up to 10,000, and lengths of at least 0.01. The worker has a 45-second time limit per build. Invalid or disconnected geometry is rejected before publishing a new revision.
+Limits include 500 operations after expanding patterns, 64 instances per pattern, 2,400 profile vertices in total, 240 per outline, 40 turns of thread in a part, coordinate magnitudes up to 10,000, and lengths of at least 0.01. The worker has a 45-second time limit per build. Invalid or disconnected geometry is rejected before publishing a new revision.
 
-The executable definitions are in [recipe.mjs](../cad/recipe.mjs) and [engine.mjs](../cad/engine.mjs). Color, lighting, camera and the grid never enter the solid.
+The executable definitions are in [recipe.mjs](../cad/recipe.mjs), [engine.mjs](../cad/engine.mjs) and [sheetmetal.mjs](../cad/sheetmetal.mjs). Color, lighting, camera and the grid never enter the solid.
 
 ## Assemblies and standard parts
 
-A `component` marker begins a separate part. Build its following steps in local coordinates until the next marker. Then rotate the complete part around the origin in X, Y, Z order and translate by `at`. If the recipe begins with a primitive, the first component is implicit. The 100-operation limit covers the full recipe. Up to 12 components are supported. Matching parameter names drive all linked dimensions across the assembly.
+A `component` marker begins a separate part. Build its following steps in local coordinates until the next marker. Then rotate the complete part around the origin in X, Y, Z order and translate by `at`. If the recipe begins with a primitive, the first component is implicit. Up to 64 components are supported. Reuse an earlier named component via `of`, pattern components with `repeat`, organize subassemblies with `group`, and assign per-component preview/STEP materials with `material` (`Blue`, `Silver`, `Graphite`, `Copper`, `Sage`, `Steel`, `Brass`, `Gold`, `Red`, `Clear`, `Smoke`, or `{ color, opacity }`). Matching parameter names drive all linked dimensions across the assembly.
 
 ```json
 [

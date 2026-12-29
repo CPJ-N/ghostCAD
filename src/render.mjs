@@ -97,23 +97,68 @@ const palettes = {
     [65, 136, 123],
     [173, 229, 206],
   ],
+  Steel: [
+    [42, 48, 56],
+    [136, 148, 162],
+    [232, 238, 246],
+  ],
+  Brass: [
+    [68, 52, 16],
+    [186, 152, 68],
+    [252, 232, 158],
+  ],
+  Gold: [
+    [82, 58, 12],
+    [212, 172, 52],
+    [255, 240, 172],
+  ],
+  Red: [
+    [78, 16, 18],
+    [194, 54, 48],
+    [255, 172, 164],
+  ],
+  Clear: [
+    [140, 174, 204],
+    [214, 234, 248],
+    [252, 254, 255],
+  ],
+  Smoke: [
+    [34, 40, 48],
+    [98, 108, 122],
+    [194, 204, 216],
+  ],
 }
-export const finishes = Object.keys(palettes)
+const defaultOpacity = { Clear: 0.34, Smoke: 0.48 }
+export const finishes = ['Blue', 'Silver', 'Graphite', 'Copper', 'Sage']
 const clamp = (a, lo = 0, hi = 1) => Math.max(lo, Math.min(a, hi))
 
-function raster(part, proj, w, h, section) {
-  const { vertices: v, normals: n, triangles: t } = part
+function resolveMaterial(material, fallback = 'Blue') {
+  if (!material) return { palette: palettes[fallback] || palettes.Blue, opacity: 1 }
+  if (typeof material === 'string') {
+    return { palette: palettes[material] || palettes[fallback] || palettes.Blue, opacity: defaultOpacity[material] ?? 1 }
+  }
+  const hex = material.color || '#3472ca'
+  const r = parseInt(hex.slice(1, 3), 16),
+    g = parseInt(hex.slice(3, 5), 16),
+    b = parseInt(hex.slice(5, 7), 16)
+  const palette = [
+    [Math.round(r * 0.3), Math.round(g * 0.3), Math.round(b * 0.3)],
+    [r, g, b],
+    [Math.round(r + (255 - r) * 0.65), Math.round(g + (255 - g) * 0.65), Math.round(b + (255 - b) * 0.65)],
+  ]
+  return { palette, opacity: material.opacity ?? 1 }
+}
+
+function rasterInto(mesh, proj, w, h, section, state, id = 0, partBounds = null) {
+  const { vertices: v, normals: n, triangles: t } = mesh
+  const { d, nx, ny, nz, back, mat } = state
   const p = new Float32Array(v.length)
-  const d = new Float32Array(w * h).fill(-Infinity)
-  const nx = new Float32Array(w * h),
-    ny = new Float32Array(w * h),
-    nz = new Float32Array(w * h)
   const axis = section ? 'XYZ'.indexOf(section.axis) : -1
   const cutSign = section?.flip ? -1 : 1
+  const bounds = partBounds || mesh
   const cutAt = section
-    ? part.center[axis] - part.dimensions[axis] / 2 + section.position * part.dimensions[axis]
+    ? bounds.center[axis] - bounds.dimensions[axis] / 2 + section.position * bounds.dimensions[axis]
     : 0
-  const back = section ? new Uint8Array(w * h) : null
   for (let i = 0; i < v.length; i += 3) {
     const a = proj.point(v[i], v[i + 1], v[i + 2])
     p[i] = a[0]
@@ -164,10 +209,23 @@ function raster(part, proj, w, h, section) {
         ny[j] = f * n[a + 1] + u * n[b + 1] + v2 * n[c + 1]
         nz[j] = f * n[a + 2] + u * n[b + 2] + v2 * n[c + 2]
         if (back) back[j] = nx[j] * proj.z.x + ny[j] * proj.z.y + nz[j] * proj.z.z < 0 ? 1 : 0
+        if (mat) mat[j] = id
       }
     }
   }
-  return { d, nx, ny, nz, back }
+}
+
+function raster(part, proj, w, h, section) {
+  const state = {
+    d: new Float32Array(w * h).fill(-Infinity),
+    nx: new Float32Array(w * h),
+    ny: new Float32Array(w * h),
+    nz: new Float32Array(w * h),
+    back: section ? new Uint8Array(w * h) : null,
+    mat: null,
+  }
+  rasterInto(part, proj, w, h, section, state)
+  return state
 }
 
 // The lines where two faces meet at a real corner. Faces do not share vertices
@@ -314,9 +372,29 @@ export function renderPixels(part, camera, width, height, options = {}) {
     })
   const proj = projection(part, camera, width, height, fill)
   const { x: right, y: up, z: eye } = proj
-  const { d, nx, ny, nz, back } = raster(part, proj, width, height, activeSection)
+  const multi = Array.isArray(part.meshes) && part.meshes.length > 0
+  const resolved = multi ? part.meshes.map((m) => resolveMaterial(m.material, color)) : null
+  const opaqueMeshes = multi ? part.meshes.map((m, i) => ({ m, i, ...resolved[i] })).filter((x) => x.opacity >= 0.99) : []
+  const glassMeshes = multi ? part.meshes.map((m, i) => ({ m, i, ...resolved[i] })).filter((x) => x.opacity < 0.99) : []
+
+  let d, nx, ny, nz, back, mat
+  if (multi) {
+    const state = {
+      d: new Float32Array(width * height).fill(-Infinity),
+      nx: new Float32Array(width * height),
+      ny: new Float32Array(width * height),
+      nz: new Float32Array(width * height),
+      back: activeSection ? new Uint8Array(width * height) : null,
+      mat: new Uint16Array(width * height),
+    }
+    for (const item of opaqueMeshes) rasterInto(item.m, proj, width, height, activeSection, state, item.i, part)
+    ;({ d, nx, ny, nz, back, mat } = state)
+  } else {
+    ;({ d, nx, ny, nz, back } = raster(part, proj, width, height, activeSection))
+  }
+
   const pixels = new Uint8ClampedArray(width * height * 4)
-  const [dark, mid, bright] = palettes[color] || palettes.Blue
+  const fallbackPalette = palettes[color] || palettes.Blue
   const radius = clamp(Math.min(...part.dimensions) * proj.s * 0.16, 10, 100)
   const kernel = samples(radius, quick ? 0 : 24)
   const wire = mode === 'Edges'
@@ -366,6 +444,10 @@ export function renderPixels(part, camera, width, height, options = {}) {
             outline = 1
             break
           }
+          if (mat && mat[j2] !== mat[j]) {
+            outline = Math.max(outline, 0.85)
+            continue
+          }
           if (a * nx[j2] * sgn + b * ny[j2] * sgn + c * nz[j2] * sgn < 0.91) outline = Math.max(outline, 0.74)
         }
       if (inside && !ink) {
@@ -379,6 +461,7 @@ export function renderPixels(part, camera, width, height, options = {}) {
       }
       // Two broad studio lights and a narrow grazing reflection give the
       // machined edges and cylindrical faces independent highlights.
+      const [dark, mid, bright] = mat ? resolved[mat[j]].palette : fallbackPalette
       const rim = Math.max(0, 1 - w)
       const key = clamp(-0.48 * u + 0.74 * v + 0.47 * w)
       const side = clamp(0.89 * u + 0.36 * v + 0.24 * w)
@@ -406,5 +489,48 @@ export function renderPixels(part, camera, width, height, options = {}) {
       }
       pixels[j * 4 + 3] = 255
     }
+
+  // Translucent/clear components blend cleanly over the opaque depth buffer.
+  for (const item of glassMeshes) {
+    const gState = {
+      d: new Float32Array(width * height).fill(-Infinity),
+      nx: new Float32Array(width * height),
+      ny: new Float32Array(width * height),
+      nz: new Float32Array(width * height),
+      back: null,
+      mat: null,
+    }
+    rasterInto(item.m, proj, width, height, activeSection, gState, item.i, part)
+    const [dark, mid, bright] = item.palette
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++) {
+        const j = y * width + x,
+          gz = gState.d[j]
+        if (gz === -Infinity || gz < d[j]) continue
+        const a = gState.nx[j],
+          b = gState.ny[j],
+          c = gState.nz[j]
+        const u = a * right.x + b * right.y,
+          v = a * up.x + b * up.y + c * up.z,
+          w = Math.abs(a * eye.x + b * eye.y + c * eye.z)
+        const rim = Math.max(0, 1 - w)
+        const key = clamp(-0.48 * u + 0.74 * v + 0.47 * w)
+        const spec = clamp(-0.34 * u + 0.46 * v + 0.82 * w) ** 18 * 0.55 + rim ** 3 * 0.45
+        const level = clamp(0.25 + 0.55 * key + 0.2 * rim)
+        const mix = level < 0.5 ? 2 * level : 2 * level - 1
+        const low = level < 0.5 ? dark : mid,
+          high = level < 0.5 ? mid : bright
+        const alpha = clamp(item.opacity + rim * 0.38 + spec * 0.25, 0.08, 0.92)
+        const dstA = pixels[j * 4 + 3] / 255
+        const outA = alpha + dstA * (1 - alpha)
+        for (let k = 0; k < 3; k++) {
+          const base = low[k] + (high[k] - low[k]) * mix
+          const src = Math.min(255, base + (255 - base) * spec)
+          pixels[j * 4 + k] = (src * alpha + pixels[j * 4 + k] * dstA * (1 - alpha)) / outA
+        }
+        pixels[j * 4 + 3] = Math.round(outA * 255)
+        if (gz > d[j]) d[j] = gz
+      }
+  }
   return { pixels, proj, depth: d }
 }

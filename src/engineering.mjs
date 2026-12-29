@@ -45,16 +45,29 @@ export function screen({ parts, pairs }, { drill, aspect, web, gap }) {
 // transforms within a part. Stock hardware has its own purchasing identity.
 export function bill(recipe, parts) {
   const groups = new Map()
-  components(recipe).forEach(({ ops }, i) => {
-    const p = parts[i]
-    const stock = ops.length === 1 && ops[0].type === 'hardware' ? ops[0] : null
+  const keyByName = new Map()
+  let partIdx = 0
+  for (const { header, name, of, repeat, ops } of components(recipe)) {
+    const stock = !of && ops.length === 1 && ops[0].type === 'hardware' ? ops[0] : null
     const code = stock ? stock.code + (stock.length ? ' × ' + stock.length + ' mm' : '') : ''
-    const key = code || JSON.stringify(ops.map(({ name, label, links, ...geometry }) => geometry))
-    if (!groups.has(key)) groups.set(key, { code, volume: p.volume, refs: [], names: new Set() })
-    const row = groups.get(key)
-    row.refs.push('P' + (i + 1))
-    row.names.add(p.name)
-  })
+    const baseKey =
+      of && !ops.length
+        ? keyByName.get(of) ?? of
+        : code || JSON.stringify(ops.map(({ name: _n, label: _l, links: _k, ...geometry }) => geometry))
+    if (header?.name && !keyByName.has(header.name)) keyByName.set(header.name, { key: baseKey, code })
+    const resolved = of && !ops.length && keyByName.get(of) ? keyByName.get(of) : { key: baseKey, code }
+    const count = repeat?.count ?? 1
+    for (let k = 0; k < count; k++) {
+      const p = parts[partIdx]
+      if (!p) break
+      if (!groups.has(resolved.key))
+        groups.set(resolved.key, { code: resolved.code, volume: p.volume, refs: [], names: new Set() })
+      const row = groups.get(resolved.key)
+      row.refs.push('P' + (partIdx + 1))
+      row.names.add(k === 0 ? p.name : name)
+      partIdx++
+    }
+  }
   return Array.from(groups.values(), (row) => ({
     ...row,
     name: [...row.names].join(' / '),

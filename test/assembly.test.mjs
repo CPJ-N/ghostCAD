@@ -96,7 +96,7 @@ test('assembly validation separates operations and bounds the number of parts', 
     [box, header, bore],
     [box, header, header, box],
     [box, { type: 'step', index: 0 }],
-    Array(13).fill([header, box]).flat(),
+    Array(65).fill([header, box]).flat(),
   ])
     assert.throws(() => validateRecipe(recipe))
   assert.throws(() => assemble([box, { ...box, at: [100, 0, 0] }]), /Disconnected/)

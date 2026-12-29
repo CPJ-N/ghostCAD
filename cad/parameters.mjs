@@ -1,7 +1,7 @@
 // Parameter references live with their feature so reordering or deleting a
 // step never shifts a reference to a different feature. Only numeric paths.
 const dimension =
-  /^(?:size\.[012]|at\.[012]|repeat\.(?:center|step)\.[012]|module|bore|length|height|radius|thickness|width|pitch|offset|wall|bend|corner|bevel|round)$/
+  /^(?:size\.[012]|at\.[012]|repeat\.(?:center|step)\.[012]|module|bore|length|height|radius|thickness|width|pitch|offset|wall|bend|corner|bevel|round|angle)$/
 export const parameterName = /^[a-zA-Z][a-zA-Z0-9 _-]{0,39}$/
 export const precise = (value) => Number(value.toPrecision(12))
 

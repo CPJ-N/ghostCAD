@@ -5,7 +5,12 @@ import { runCAD } from './assembly.mjs'
 import { paint } from '../src/canvas.mjs'
 import { filmFrame, frames, prepareFilm } from '../src/film.mjs'
 
-const buffers = (part) => [part.vertices.buffer, part.normals.buffer, part.triangles.buffer]
+const buffers = (part) => [
+  part.vertices.buffer,
+  part.normals.buffer,
+  part.triangles.buffer,
+  ...(part.meshes ? part.meshes.flatMap((m) => [m.vertices.buffer, m.normals.buffer, m.triangles.buffer]) : []),
+]
 
 // Draws video frames larger than needed and scales them down for smooth edges.
 let film, large, small

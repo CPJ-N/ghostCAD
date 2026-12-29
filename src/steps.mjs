@@ -53,19 +53,56 @@ function shapeFields(op) {
         length('Height', ['height']),
         ...twisting,
       ]
+    case 'revolve':
+      return [{ label: 'Angle', path: ['angle'], unit: '°', empty: 360, min: 0.1, max: 360 }]
+    case 'sweep':
+      return [
+        optional('Wall', ['wall']),
+        ...(op.smooth ? [] : [optional('Bend radius', ['bend'])]),
+      ]
     case 'thread':
       return [diameter('Diameter', ['radius']), length('Pitch', ['pitch']), length('Height', ['height'])]
     case 'tube':
       return [diameter('Diameter', ['radius']), optional('Wall', ['wall']), optional('Bend radius', ['bend'])]
+    case 'sheet':
+      return [
+        length('Width', ['size', 0]),
+        length('Depth', ['size', 1]),
+        length('Thickness', ['thickness']),
+        optional('Bend radius', ['bendRadius']),
+      ]
     case 'shell':
       return [
         length('Wall', ['thickness']),
+        ...(op.plane
+          ? [
+              {
+                label: 'Open face',
+                path: ['plane'],
+                options: ['XY', 'XZ', 'YZ'].map((plane) => [plane, plane]),
+              },
+              number('Plane offset', ['offset']),
+            ]
+          : []),
+      ]
+    case 'mirror':
+      return [
         {
-          label: 'Open face',
+          label: 'Mirror plane',
           path: ['plane'],
           options: ['XY', 'XZ', 'YZ'].map((plane) => [plane, plane]),
         },
-        number('Plane offset', ['offset']),
+        number('Plane offset', ['offset'], { empty: 0 }),
+      ]
+    case 'draft':
+      return [
+        { label: 'Draft angle', path: ['angle'], unit: '°', min: -44.9, max: 44.9 },
+        {
+          label: 'Neutral plane',
+          path: ['plane'],
+          options: ['XY', 'XZ', 'YZ'].map((plane) => [plane, plane]),
+        },
+        number('Plane offset', ['offset'], { empty: 0 }),
       ]
     case 'fillet':
     case 'chamfer':
@@ -84,6 +121,18 @@ function shapeFields(op) {
           options: [['', 'Any'], ...['XY', 'XZ', 'YZ'].map((plane) => [plane, plane])],
         },
         ...(op.plane ? [number('Plane offset', ['offset'])] : []),
+        {
+          label: 'Curve',
+          path: ['curve'],
+          empty: '',
+          options: [
+            ['', 'Any'],
+            ['line', 'Lines'],
+            ['circle', 'Circles'],
+            ['ellipse', 'Ellipses'],
+            ['spline', 'Splines'],
+          ],
+        },
       ]
     default:
       return []
@@ -110,16 +159,23 @@ const sectionFields = (op) =>
     const name = 'Section ' + (i + 1) + ' '
     const at = (...path) => ['sections', i, ...path]
     return [
-      number(name + 'Z', at('z')),
+      ...(section.z !== undefined ? [number(name + 'Z', at('z'))] : []),
+      ...(section.at !== undefined ? xyz(name + 'pos', at('at')) : []),
       ...(section.size
         ? [
             length(name + 'width', at('size', 0)),
             length(name + 'depth', at('size', 1)),
             optional(name + 'corner', at('corner')),
           ]
-        : [diameter(name + 'diameter', at('radius'))]),
-      number(name + 'center X', at('center', 0), { empty: 0 }),
-      number(name + 'center Y', at('center', 1), { empty: 0 }),
+        : section.radius !== undefined
+          ? [diameter(name + 'diameter', at('radius'))]
+          : []),
+      ...(section.z !== undefined
+        ? [
+            number(name + 'center X', at('center', 0), { empty: 0 }),
+            number(name + 'center Y', at('center', 1), { empty: 0 }),
+          ]
+        : []),
     ]
   })
 
@@ -140,9 +196,9 @@ function patternFields({ repeat }) {
   ]
 }
 
-// A thread can only have its ends beveled, and a tube has no edges to finish.
+// A thread can only have its ends beveled, and tubes/sweeps have no edges to finish.
 const edgeFields = ({ type }) =>
-  type === 'tube'
+  type === 'tube' || type === 'sweep'
     ? []
     : [optional('Bevel', ['bevel']), ...(type === 'thread' ? [] : [optional('Round', ['round'])])]
 
@@ -171,6 +227,7 @@ export function stepFields(op) {
                       options: [
                         ['add', 'Adds material'],
                         ['cut', 'Removes material'],
+                        ['intersect', 'Keeps overlap'],
                       ],
                     },
                   ],
@@ -185,7 +242,7 @@ export function stepFields(op) {
 
 function valueOf(op, { path, factor = 1, empty, standard }) {
   const value = read(op, path)
-  if (path[0] === 'cut') return value ? 'cut' : 'add'
+  if (path[0] === 'cut') return op.intersect ? 'intersect' : value ? 'cut' : 'add'
   if (value === undefined) return empty ?? standard
   // 2 × 0.1 must not show as 0.30000000000000004.
   return typeof value === 'number' ? Number((value * factor).toPrecision(12)) : value
@@ -200,9 +257,16 @@ function change(op, { path, factor = 1, empty }, value) {
     else delete next.name
     return next
   }
-  if (key === 'off' || key === 'cut') {
-    if (value === true || value === 'cut') next[key] = true
-    else delete next[key]
+  if (key === 'off') {
+    if (value === true) next.off = true
+    else delete next.off
+    return next
+  }
+  if (key === 'cut') {
+    delete next.cut
+    delete next.intersect
+    if (value === true || value === 'cut') next.cut = true
+    else if (value === 'intersect') next.intersect = true
     return next
   }
   // The place, the turn and the centers can be left out while they are zero.

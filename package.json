@@ -56,7 +56,7 @@
       "desktop/*.mjs",
       "server/{agents,command,engineering,http,providers,stream}.mjs",
       "server/solve.py",
-      "cad/{conversation,recipe,path,parameters,checks,library}.mjs",
+      "cad/{conversation,recipe,path,parameters,checks,library,sheetmetal}.mjs",
       "LICENSE",
       "THIRD_PARTY_NOTICES.txt",
       "!node_modules"

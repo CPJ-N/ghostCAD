@@ -80,7 +80,7 @@ test('bad input, empty cuts and disconnected pieces are rejected', () => {
       },
     ],
     [{ ...box, at: [1, 2, 1000000] }],
-    Array(101).fill(box),
+    Array(501).fill(box),
   ])
     assert.throws(() => validateRecipe(recipe))
   assert.throws(() => buildPart([box, { ...box, at: [100, 0, 0] }]), /Disconnected/)

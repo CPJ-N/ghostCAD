@@ -4,7 +4,7 @@ import { Dialog } from './controls.jsx'
 import { compute } from './kernel.mjs'
 import { filename } from './model.mjs'
 import { bill, bomCSV, boreCSV, criteria, csv, limits, mm, schedule, screen } from './engineering.mjs'
-import { drawing, dxf } from './drawing.mjs'
+import { drawing, dxf, flatPatternSVG, flatPatternDXF } from './drawing.mjs'
 
 const tabs = [
   ['Drawing', DraftingCompass],
@@ -44,8 +44,9 @@ function PartSelect({ parts, value, change, all = false, disabled = false }) {
   )
 }
 
-function Drawing({ report, build, project, revision, save }) {
+function Drawing({ report, build, project, revision, save, rows }) {
   const [view, change] = useState(report.parts.length > 1 ? 'all' : 0)
+  const [sectionAxis, setSectionAxis] = useState('')
   const [plane, setPlane] = useState(0)
   const [zoom, setZoom] = useState(false)
   const [status, setStatus] = useState('')
@@ -58,22 +59,31 @@ function Drawing({ report, build, project, revision, save }) {
     setStatus('')
     setOpening(false)
     setResult(null)
-    build({ view }, job.signal)
+    const request = sectionAxis ? { view, section: { axis: sectionAxis } } : { view }
+    build(request, job.signal)
       .then((data) => {
-        if (!job.signal.aborted) setResult({ view, data })
+        if (!job.signal.aborted) setResult({ view, sectionAxis, data })
       })
       .catch((error) => {
-        if (!job.signal.aborted) setResult({ view, error: error.message })
+        if (!job.signal.aborted) setResult({ view, sectionAxis, error: error.message })
       })
     return () => job.abort()
-  }, [view, build])
-  const data = result?.view === view && result.data
+  }, [view, sectionAxis, build])
+  const data = result?.view === view && result?.sectionAxis === sectionAxis && result.data
   const part = view === 'all' ? 'Full assembly' : 'P' + (view + 1) + ' · ' + report.parts[view].name
   const suffix = view === 'all' ? '_assembly' : '_P' + (view + 1)
   const bores = useMemo(() => schedule(report.parts, view), [report, view])
+  const drawOpts = useMemo(() => {
+    if (view !== 'all' || !rows?.length || report.parts.length <= 1) return {}
+    const balloons = rows.map((r, i) => {
+      const idx = Number(r.refs[0].slice(1)) - 1
+      return { item: i + 1, center: report.parts[idx].center }
+    })
+    return { bom: rows, balloons }
+  }, [view, rows, report.parts])
   const svg = useMemo(
-    () => data && drawing(data, bores, project.title, part, revision),
-    [data, bores, project.title, part, revision],
+    () => data && drawing(data, bores, project.title, part, revision, drawOpts),
+    [data, bores, project.title, part, revision, drawOpts],
   )
   const source = useMemo(() => svg && 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg), [svg])
   const planes = ['Top', 'Front', 'Right']
@@ -95,6 +105,17 @@ function Drawing({ report, build, project, revision, save }) {
     <>
       <div className="engRow">
         <PartSelect all parts={report.parts} value={view} change={change} disabled={opening} />
+        <select
+          aria-label="Section view"
+          value={sectionAxis}
+          onChange={(e) => setSectionAxis(e.target.value)}
+          disabled={opening}
+        >
+          <option value="">Right view</option>
+          <option value="Y">Section A-A (Y)</option>
+          <option value="X">Section A-A (X)</option>
+          <option value="Z">Section A-A (Z)</option>
+        </select>
         {desktop && (
           <button className="secondary" onClick={open} disabled={opening}>
             {opening ? 'Opening…' : 'Save and open in CAD'}
@@ -148,6 +169,32 @@ function Drawing({ report, build, project, revision, save }) {
         >
           Bores CSV
         </button>
+        {report.flatPatterns?.length > 0 && (
+          <>
+            <button
+              className="secondary"
+              onClick={() =>
+                save(
+                  new Blob([flatPatternSVG(report.flatPatterns[0], project.title, revision)], { type: 'image/svg+xml' }),
+                  '_flat_pattern.svg',
+                )
+              }
+            >
+              Flat pattern SVG
+            </button>
+            <button
+              className="secondary"
+              onClick={() =>
+                save(
+                  new Blob([flatPatternDXF(report.flatPatterns[0])], { type: 'application/dxf' }),
+                  '_flat_pattern.dxf',
+                )
+              }
+            >
+              Flat pattern DXF
+            </button>
+          </>
+        )}
       </div>
       <p>
         A3 sheet in mm. Click to zoom. DXF separates visible and hidden lines at full size. Curves are
@@ -506,7 +553,9 @@ export function Engineering({ project, version, offline, download, onClose }) {
         <p role="status">{error || 'Measuring components…'}</p>
       ) : (
         <>
-          {tab === 'Drawing' && <Drawing {...{ report, build, project, revision, save }} />}
+          {tab === 'Drawing' && (
+            <Drawing {...{ report, build, project, revision, save, rows: bill(version.recipe, report.parts) }} />
+          )}
           {tab === 'Checks' && <Checks {...{ report, values, setValues, save }} />}
           {tab === 'Bill of materials' && (
             <Parts rows={bill(version.recipe, report.parts)} {...{ materials, setMaterials, save }} />
