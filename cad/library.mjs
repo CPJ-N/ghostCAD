@@ -73,6 +73,115 @@ for (const [m, flats, head, nut, hole, outer, thick] of [
   }
 }
 
+// Socket head cap screws (ISO 4762): cylindrical head with hex socket, seated at Z=0, shank down.
+for (const [m, headD, headH, hexKey] of [
+  [2, 3.8, 2, 1.5],
+  [3, 5.5, 3, 2.5],
+  [4, 7, 4, 3],
+  [5, 8.5, 5, 4],
+  [6, 10, 6, 5],
+  [8, 13, 8, 6],
+  [10, 16, 10, 8],
+]) {
+  hardware['shcs-M' + m] = {
+    name: 'M' + m + ' socket cap screw',
+    detail: 'Ø' + headD + ' × ' + headH + ' mm head',
+    length: 16,
+    make: (length) => [
+      cylinder(headD, headH, headH / 2),
+      cylinder(m, length + 0.1, (0.1 - length) / 2),
+      { type: 'polygon', sides: 6, width: hexKey, height: headH * 0.65, at: [0, 0, headH * 0.72], cut: true },
+    ],
+  }
+}
+
+// Heat-set brass threaded inserts for 3D-printed plastics.
+for (const [m, od, len] of [
+  [2, 3.5, 4],
+  [3, 4.6, 5.7],
+  [4, 6.3, 8.1],
+  [5, 7.1, 9.5],
+]) {
+  hardware['insert-M' + m] = {
+    name: 'M' + m + ' heat-set insert',
+    detail: 'Ø' + od + ' × ' + len + ' mm',
+    make: () => [
+      {
+        type: 'revolve',
+        points: [
+          [m / 2, -len / 2],
+          [od * 0.44, -len / 2],
+          [od * 0.44, -len * 0.25],
+          [od / 2, -len * 0.2],
+          [od / 2, len * 0.15],
+          [od * 0.45, len * 0.2],
+          [od / 2, len * 0.28],
+          [od / 2, len / 2],
+          [m / 2, len / 2],
+        ],
+      },
+    ],
+  }
+}
+
+// 2020 / 2040 / 4040 aluminum T-slot extrusions along Z.
+for (const [code, w, d, bore] of [
+  ['2020', 20, 20, 5],
+  ['2040', 20, 40, 5],
+  ['4040', 40, 40, 8],
+]) {
+  hardware['extrusion-' + code] = {
+    name: code + ' T-slot extrusion',
+    detail: w + ' × ' + d + ' mm profile',
+    length: 100,
+    make: (length) => {
+      const slotW = w >= 40 ? 8 : 6
+      const slotD = w >= 40 ? 11 : 6
+      const ops = [{ type: 'box', size: [w, d, length], corner: 1.2 }]
+      // Center bore(s)
+      if (d > w) {
+        ops.push(
+          { type: 'cylinder', radius: bore / 2, height: length + 2, at: [0, -10, 0], cut: true },
+          { type: 'cylinder', radius: bore / 2, height: length + 2, at: [0, 10, 0], cut: true },
+        )
+      } else {
+        ops.push({ type: 'cylinder', radius: bore / 2, height: length + 2, cut: true })
+      }
+      // 4 side T-slot channels
+      ops.push(
+        { type: 'box', size: [slotD, slotW, length + 2], at: [w / 2 - slotD / 2 + 0.5, 0, 0], cut: true },
+        { type: 'box', size: [slotD, slotW, length + 2], at: [-w / 2 + slotD / 2 - 0.5, 0, 0], cut: true },
+        { type: 'box', size: [slotW, slotD, length + 2], at: [0, d / 2 - slotD / 2 + 0.5, 0], cut: true },
+        { type: 'box', size: [slotW, slotD, length + 2], at: [0, -d / 2 + slotD / 2 - 0.5, 0], cut: true },
+      )
+      return ops
+    },
+  }
+}
+
+// NEMA 17 and NEMA 23 stepper motors (body below Z=0, pilot + shaft above Z=0).
+for (const [code, face, bodyLen, pilotD, shaftD, shaftLen, holeSpan, holeD] of [
+  ['nema17', 42.3, 40, 22, 5, 24, 31, 3],
+  ['nema23', 57.2, 56, 38.1, 6.35, 21, 47.14, 5],
+]) {
+  const half = holeSpan / 2
+  hardware['motor-' + code] = {
+    name: code.toUpperCase() + ' stepper motor',
+    detail: face + ' mm face × ' + bodyLen + ' mm',
+    make: () => [
+      { type: 'box', size: [face, face, bodyLen], corner: 3, at: [0, 0, -bodyLen / 2] },
+      { type: 'cylinder', radius: pilotD / 2, height: 2.5, at: [0, 0, 1] },
+      { type: 'cylinder', radius: shaftD / 2, height: shaftLen + 2, at: [0, 0, shaftLen / 2] },
+      ...[
+        [-half, -half],
+        [half, -half],
+        [half, half],
+        [-half, half],
+      ].map(([x, y]) => ({ type: 'cylinder', radius: holeD / 2, height: 5, at: [x, y, -2], cut: true })),
+    ],
+  }
+}
+
 // Sample the two mirrored involute flanks of each 20° spur tooth. Below
 // the base circle use radial roots. This omits cutter fillets and backlash.
 export function gearProfile({ teeth, module: m }) {

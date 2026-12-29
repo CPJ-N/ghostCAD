@@ -11,13 +11,29 @@ import {
 } from 'replicad'
 import { envelope, measureBores } from './engine.mjs'
 
-export function partData({ name, shape }) {
+export function centerOfMass(shape) {
+  const oc = getOC()
+  const g = new oc.GProp_GProps_1()
+  let cm
+  try {
+    oc.BRepGProp.VolumeProperties_1(shape.wrapped, g, true, false, false)
+    cm = g.CentreOfMass()
+    return [Number(cm.X().toFixed(4)) || 0, Number(cm.Y().toFixed(4)) || 0, Number(cm.Z().toFixed(4)) || 0]
+  } finally {
+    cm?.delete()
+    g.delete()
+  }
+}
+
+export function partData({ name, shape, material }) {
   const box = envelope(shape)
   return {
     name,
     ...box,
+    ...(material ? { material } : {}),
     volume: measureVolume(shape),
     area: measureArea(shape),
+    centerOfMass: centerOfMass(shape),
     bores: measureBores(shape, box),
   }
 }

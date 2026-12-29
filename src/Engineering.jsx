@@ -4,6 +4,7 @@ import { Dialog } from './controls.jsx'
 import { compute } from './kernel.mjs'
 import { filename } from './model.mjs'
 import { bill, bomCSV, boreCSV, criteria, csv, limits, mm, schedule, screen } from './engineering.mjs'
+import { engineeringMaterials, lookupDensity } from '../cad/materials.mjs'
 import { drawing, dxf, flatPatternSVG, flatPatternDXF } from './drawing.mjs'
 
 const tabs = [
@@ -276,12 +277,26 @@ function Checks({ report, values, setValues, save }) {
   )
 }
 function Parts({ rows, materials, setMaterials, save }) {
+  const [preset, setPreset] = useState('al6061')
+  const weightOf = (r, i) => {
+    const label = materials[i] || engineeringMaterials[preset]?.name || 'al6061'
+    return (r.volume * lookupDensity(label)) / 1000
+  }
+  const totalGrams = rows.reduce((sum, r, i) => sum + weightOf(r, i) * r.qty, 0)
   return (
     <>
       <div className="engRow">
         <strong>
-          {rows.length} line items · {rows.reduce((n, r) => n + r.qty, 0)} components
+          {rows.length} line items · {rows.reduce((n, r) => n + r.qty, 0)} components ·{' '}
+          {totalGrams >= 1000 ? mm(totalGrams / 1000) + ' kg' : mm(totalGrams) + ' g'}
         </strong>
+        <select aria-label="Default material" value={preset} onChange={(e) => setPreset(e.target.value)}>
+          {Object.entries(engineeringMaterials).map(([id, m]) => (
+            <option key={id} value={id}>
+              {m.name} ({m.density} g/cm³)
+            </option>
+          ))}
+        </select>
         <button className="primary" onClick={() => save(bomCSV(rows, materials), '_bom.csv')}>
           <Download size={15} />
           BOM CSV
@@ -291,7 +306,7 @@ function Parts({ rows, materials, setMaterials, save }) {
         <table>
           <thead>
             <tr>
-              {['Parts', 'Description', 'Qty', 'Each (mm³)', 'Material'].map((s) => (
+              {['Parts', 'Description', 'Qty', 'Each (mm³)', 'Mass (g)', 'Material'].map((s) => (
                 <th key={s}>{s}</th>
               ))}
             </tr>
@@ -306,10 +321,11 @@ function Parts({ rows, materials, setMaterials, save }) {
                 </td>
                 <td>{r.qty}</td>
                 <td>{mm(r.volume)}</td>
+                <td>{mm(weightOf(r, i))}</td>
                 <td>
                   <input
                     aria-label={'Material for ' + r.refs.join(', ')}
-                    placeholder="Unspecified"
+                    placeholder={engineeringMaterials[preset]?.name || 'Unspecified'}
                     maxLength={80}
                     value={materials[i] || ''}
                     onChange={(e) => setMaterials({ ...materials, [i]: e.target.value })}
@@ -322,7 +338,7 @@ function Parts({ rows, materials, setMaterials, save }) {
       </div>
       <p>
         Identical definitions and matching catalog items share a row. Volumes use modeled solids, including
-        simplified hardware. Export to keep material notes. Closing this dialog clears them.
+        simplified hardware. Mass uses the row’s material or the selected default density.
       </p>
     </>
   )

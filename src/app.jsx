@@ -934,6 +934,18 @@ function App() {
             <Item icon={<BoxSelect size={17} />} onClick={() => exportFile('stl')}>
               STL<small>Binary mesh for printing</small>
             </Item>
+            <Item icon={<BoxSelect size={17} />} onClick={() => exportFile('3mf')}>
+              3MF<small>Multi-color mesh for slicers</small>
+            </Item>
+            <Item icon={<FileBox size={17} />} onClick={() => exportFile('glb')}>
+              GLB (glTF)<small>3D scene with PBR materials</small>
+            </Item>
+            <Item icon={<BoxSelect size={17} />} onClick={() => exportFile('obj')}>
+              OBJ<small>Wavefront mesh</small>
+            </Item>
+            <Item icon={<FileJson size={17} />} onClick={() => exportFile('urdf')}>
+              URDF<small>Robotics description with inertia</small>
+            </Item>
             <Item disabled={!part || !!compare} icon={<Image size={17} />} onClick={() => exportFile('png')}>
               PNG<small>Current view</small>
             </Item>

@@ -34,6 +34,8 @@ const validMaterial = (m) =>
     /^#[0-9a-fA-F]{6}$/.test(m.color) &&
     (m.opacity === undefined || (Number.isFinite(m.opacity) && m.opacity >= 0.05 && m.opacity <= 1)))
 
+const beamProfiles = ['I', 'C', 'L', 'T', 'SHS', 'RHS']
+
 const fields = {
   component: ['at', 'rotate', 'of', 'repeat', 'material', 'group'],
   step: ['index', 'at', 'rotate'],
@@ -48,6 +50,11 @@ const fields = {
   revolve: ['points', 'smooth', 'angle'],
   loft: ['sections', 'ruled'],
   sweep: ['path', 'smooth', 'bend', 'sections', 'wall', 'frenet'],
+  helix: ['radius', 'pitch', 'turns', 'wireRadius', 'leftHand'],
+  rib: ['length', 'height', 'thickness', 'chamfer'],
+  boss: ['radius', 'height', 'bore', 'boreDepth', 'ribs', 'ribWidth', 'ribLength'],
+  snap: ['length', 'width', 'thickness', 'hook', 'hookLength', 'taper'],
+  beam: ['profile', 'width', 'depth', 'thickness', 'length', 'corner'],
   thread: ['radius', 'pitch', 'height'],
   tube: ['path', 'radius', 'wall', 'bend'],
   sheet: ['thickness', 'bendRadius', 'kFactor', 'size', 'flanges', 'louvers', 'cutouts'],
@@ -186,7 +193,7 @@ export function validateRecipe(recipe) {
       check(typeof op.code === 'string' && Object.hasOwn(hardware, op.code), 'unknown catalog code')
       check(
         hardware[op.code].length ? length(op.length) : op.length === undefined,
-        'only bolts take a length',
+        'only length-sized hardware (bolts, screws, extrusions) takes a length',
       )
     }
     check((!op.cut && !op.intersect) || body || op.off, 'begin with a solid')
@@ -305,10 +312,43 @@ export function validateRecipe(recipe) {
       if (op.corner !== undefined)
         check(length(op.corner) && 2 * op.corner < Math.min(...op.size.slice(0, 2)), 'corner too large')
     }
-    if (['cylinder', 'sphere', 'thread', 'tube', 'fillet', 'chamfer'].includes(op.type))
+    if (['cylinder', 'sphere', 'thread', 'tube', 'fillet', 'chamfer', 'helix', 'boss'].includes(op.type))
       check(length(op.radius), 'expected a positive radius')
-    if (['cylinder', 'profile', 'polygon', 'thread'].includes(op.type))
+    if (['cylinder', 'profile', 'polygon', 'thread', 'rib', 'boss'].includes(op.type))
       check(length(op.height), 'invalid height')
+    if (op.type === 'helix') {
+      check(length(op.pitch) && length(op.wireRadius), 'helix requires positive pitch and wireRadius')
+      check(number(op.turns) && op.turns >= 0.25 && op.turns <= 24, 'helix turns must be 0.25–24')
+      check(op.wireRadius * 2 < op.pitch, 'helix wire diameter must be less than pitch')
+      check(op.wireRadius < op.radius, 'helix wireRadius must be less than coil radius')
+      check(op.leftHand === undefined || typeof op.leftHand === 'boolean', 'leftHand must be a boolean')
+      check(op.bevel === undefined && op.round === undefined, 'a helix cannot have a bevel or round')
+    }
+    if (op.type === 'rib') {
+      check(length(op.length) && length(op.thickness), 'rib requires positive length and thickness')
+      check(op.chamfer === undefined || (length(op.chamfer) && op.chamfer < op.length && op.chamfer < op.height), 'invalid rib chamfer')
+    }
+    if (op.type === 'boss') {
+      check(op.bore === undefined || (number(op.bore) && op.bore >= 0 && op.bore < op.radius * 2 - 0.2), 'invalid boss bore diameter')
+      check(op.boreDepth === undefined || (length(op.boreDepth) && op.boreDepth <= op.height + 50), 'invalid boss boreDepth')
+      check(op.ribs === undefined || (Number.isInteger(op.ribs) && op.ribs >= 1 && op.ribs <= 8), 'boss ribs must be 1–8')
+      check(op.ribWidth === undefined || length(op.ribWidth), 'invalid boss ribWidth')
+      check(op.ribLength === undefined || length(op.ribLength), 'invalid boss ribLength')
+    }
+    if (op.type === 'snap') {
+      check(
+        length(op.length) && length(op.width) && length(op.thickness) && length(op.hook),
+        'snap requires positive length, width, thickness and hook',
+      )
+      check(op.hookLength === undefined || (length(op.hookLength) && op.hookLength < op.length), 'invalid snap hookLength')
+    }
+    if (op.type === 'beam') {
+      check(beamProfiles.includes(op.profile), 'beam profile must be I, C, L, T, SHS or RHS')
+      check(length(op.width) && length(op.depth) && length(op.thickness) && length(op.length), 'invalid beam dimensions')
+      check(op.thickness * 2 < Math.min(op.width, op.depth), 'beam wall thickness too large for section')
+      if (op.corner !== undefined)
+        check(length(op.corner) && op.corner * 2 < Math.min(op.width, op.depth), 'beam corner too large')
+    }
     if (op.type === 'polygon') {
       check(Number.isInteger(op.sides) && op.sides >= 3 && op.sides <= 64, 'sides must be 3–64')
       check(length(op.width), 'expected a positive width across the flats')
@@ -373,6 +413,11 @@ export function validateRecipe(recipe) {
           check(fl.direction === undefined || ['up', 'down'].includes(fl.direction), 'flange direction must be up or down')
           check(fl.bendRadius === undefined || length(fl.bendRadius), 'invalid flange bendRadius')
           check(fl.inset === undefined || tuple(fl.inset, 2, (v) => number(v) && v >= 0), 'invalid flange inset')
+          if (fl.hem !== undefined) {
+            check(fl.hem && typeof fl.hem === 'object' && length(fl.hem.length), 'hem requires positive length')
+            check(fl.hem.direction === undefined || ['in', 'out'].includes(fl.hem.direction), 'hem direction must be in or out')
+            check(fl.hem.gap === undefined || (number(fl.hem.gap) && fl.hem.gap >= 0.05 && fl.hem.gap <= 20), 'invalid hem gap')
+          }
           if (fl.cutouts !== undefined) {
             check(Array.isArray(fl.cutouts) && fl.cutouts.length <= 32, 'at most 32 flange cutouts')
             fl.cutouts.forEach(checkCutout)
@@ -499,6 +544,11 @@ const kinds = {
   revolve: ['Turned body', 'Turned cut'],
   loft: ['Loft', 'Lofted cut'],
   sweep: ['Sweep', 'Swept cut'],
+  helix: ['Helical spring', 'Helical cut'],
+  rib: ['Gusset rib', 'Rib cutout'],
+  boss: ['Mounting boss', 'Boss cutout'],
+  snap: ['Snap-fit hook', 'Snap cutout'],
+  beam: ['Structural beam', 'Beam cutout'],
   thread: ['Thread', 'Threaded hole'],
   tube: ['Tube', 'Channel'],
   sheet: ['Sheet metal', 'Sheet cutout'],
@@ -551,6 +601,18 @@ export function describeOperation(op) {
     if (op.smooth) extras.push('smooth path')
     if (op.wall) extras.push('wall ' + fmt(op.wall))
     if (op.bend) extras.push('bend R' + fmt(op.bend))
+  } else if (op.type === 'helix') {
+    primary = 'Ø' + fmt(op.radius * 2) + ' × ' + fmt(op.turns) + ' turns · wire Ø' + fmt(op.wireRadius * 2)
+  } else if (op.type === 'rib') {
+    primary = fmt(op.length) + ' × ' + fmt(op.height) + ' × ' + fmt(op.thickness) + ' mm'
+  } else if (op.type === 'boss') {
+    primary = 'Ø' + fmt(op.radius * 2) + ' × ' + fmt(op.height) + ' mm'
+    if (op.bore) extras.push('Ø' + fmt(op.bore) + ' bore')
+    if (op.ribs) extras.push(op.ribs + ' ribs')
+  } else if (op.type === 'snap') {
+    primary = fmt(op.length) + ' × ' + fmt(op.width) + ' mm · hook ' + fmt(op.hook) + ' mm'
+  } else if (op.type === 'beam') {
+    primary = op.profile + ' ' + fmt(op.width) + ' × ' + fmt(op.depth) + ' × ' + fmt(op.thickness) + ' · L' + fmt(op.length)
   } else if (op.type === 'polygon') {
     primary = op.sides + ' sides · ' + fmt(op.width) + ' × ' + fmt(op.height) + ' mm'
   } else if (op.type === 'thread') {
@@ -661,7 +723,12 @@ Make ONE connected solid per component. Make a complete model following the late
 For assemblies use a flat recipe with {"type":"component","name":"Shaft","at":[0,0,0],"rotate":[0,0,0],"material":"Steel","group":"Drive"} BEFORE the operations of each independent solid. A component ends at the next component marker. Its operations use local coordinates. Rotate the completed solid XYZ then translate. Up to 64 components. Reuse an earlier named component with "of":"Piston" (no duplicate ops needed) and pattern components with "repeat":{"count":4,"step":[70,0,0]} or polar "repeat":{"count":8,"axis":"Z"}. Optional "material": Blue, Silver, Graphite, Copper, Sage, Steel, Brass, Gold, Red, Clear (translucent), Smoke (tinted translucent), or {"color":"#rrggbb","opacity":0.4}. Never fuse separate parts. Avoid collisions. Use distinct parameter names unless intentionally linked across parts.
 Keep existing {"type":"step","index":0} imported solids at the start of their component. Never invent an index. Preserve imported geometry when editing. Add cuts, features or finishes after that step.
 {"type":"gear","teeth":24,"module":1.5,"height":8,"bore":8} centered spur gear along Z, sampled 20 degree involute, 18-60 teeth, bore is diameter or 0, pitch diameter=teeth*module.
-{"type":"hardware","code":"bearing-608"} centered layout bearing, inside/outside/width 608=8/22/7,6000=10/26/8,6001=12/28/8,6201=12/32/10,6202=15/35/11,6203=17/40/12,6204=20/47/14. More codes: washer-M6, nut-M6 (centered) and bolt-M6 (requires "length":20, head above Z=0 and shank extends down). Sizes M3,M4,M5,M6,M8,M10. Plain shanks and nominal bores without threads. Hardware, step and gear take only at/rotate transforms, no repeats, cuts or edge options on those operations.
+{"type":"hardware","code":"bearing-608"} centered layout hardware. Bearings: bearing-608/6000/6001/6201/6202/6203/6204. Fasteners: washer-M3..M10, nut-M3..M10, bolt-M3..M10 (requires length), shcs-M2..M10 (socket head cap screw, requires length), insert-M2..M5 (heat-set brass insert). Robotics/framing: extrusion-2020/2040/4040 (T-slot profile, requires length), motor-nema17, motor-nema23. Hardware, step and gear take only at/rotate transforms, no repeats, cuts or edge options on those operations.
+{"type":"helix","radius":12,"pitch":4,"turns":6,"wireRadius":1.2,"leftHand":false} helical spring/coil along Z (0.25–24 turns, wireRadius*2 < pitch).
+{"type":"rib","length":30,"height":25,"thickness":4,"chamfer":3} structural triangular/trapezoidal gusset rib in XZ centered on Y (base along +X, back along +Z).
+{"type":"boss","radius":5,"height":14,"bore":3.2,"boreDepth":12,"ribs":4,"ribWidth":1.8,"ribLength":4} plastic/machined screw mounting boss along +Z with optional pilot bore and radial gusset ribs.
+{"type":"snap","length":16,"width":6,"thickness":1.8,"hook":1.5,"hookLength":3.5,"taper":0.65} cantilever snap-fit hook rising along +Z with undercut barb along +X.
+{"type":"beam","profile":"I","width":40,"depth":40,"thickness":4,"length":200,"corner":2} centered structural weldment/extrusion member along Z (profile: I, C, L, T, SHS, RHS).
 {"type":"slot","size":[width,depth,height]} obround extrusion along Z; longer XY dimension defines slot axis.
 {"type":"cylinder","radius":10,"height":6} axis Z.
 {"type":"sphere","radius":4}

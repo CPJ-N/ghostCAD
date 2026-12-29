@@ -13,6 +13,7 @@ import {
   makeBox,
   makeBSplineApproximation,
   makeCircle,
+  makeHelix,
   makeLine,
   makePlane,
   makeThreePointArc,
@@ -380,6 +381,138 @@ function finishEdges(solid, op) {
   })
 }
 
+function helixSolid({ radius, pitch, turns, wireRadius, leftHand = false }) {
+  const height = pitch * turns
+  const curve = makeHelix(pitch, height, radius, [0, 0, -height / 2], [0, 0, 1], leftHand)
+  const wire = assembleWire([curve])
+  const p0 = curve.pointAt(0)
+  const t0 = curve.tangentAt(0).normalized()
+  const section = assembleWire([makeCircle(wireRadius, p0.toTuple(), t0.toTuple())])
+  p0.delete()
+  t0.delete()
+  return genericSweep(section, wire, { frenet: true })
+}
+
+function ribSolid({ length, height, thickness, chamfer = 0 }) {
+  const pts =
+    chamfer > 0
+      ? [
+          [0, 0],
+          [length, 0],
+          [length, chamfer],
+          [chamfer, height],
+          [0, height],
+        ]
+      : [
+          [0, 0],
+          [length, 0],
+          [0, height],
+        ]
+  return sketch(pts, 'XZ').extrude(thickness).translateY(thickness / 2)
+}
+
+function bossSolid({ radius, height, bore = 0, boreDepth, ribs = 0, ribWidth = 2, ribLength = 4 }) {
+  let s = makeCylinder(radius, height, [0, 0, 0])
+  if (ribs > 0) {
+    const rH = height * 0.8
+    const baseRib = ribSolid({ length: ribLength + radius * 0.5, height: rH, thickness: ribWidth }).translate([
+      radius * 0.5,
+      0,
+      0,
+    ])
+    for (let k = 0; k < ribs; k++) {
+      s = s.fuse(k ? baseRib.clone().rotate((360 * k) / ribs, [0, 0, 0], [0, 0, 1]) : baseRib)
+    }
+  }
+  if (bore > 0) {
+    const d = boreDepth ?? height + 2
+    s = s.cut(makeCylinder(bore / 2, d + 1, [0, 0, height - d]))
+  }
+  return s
+}
+
+function snapSolid({ length, width, thickness, hook, hookLength = 3.5, taper = 0.65 }) {
+  const tipT = Math.max(0.3, thickness * taper)
+  const leadH = hookLength * 0.65
+  const neckZ = Math.max(0.5, length - hookLength)
+  const pts = [
+    [-thickness / 2, 0],
+    [thickness / 2, 0],
+    [tipT / 2, neckZ],
+    [tipT / 2 + hook, neckZ],
+    [tipT / 2 + hook, length - leadH],
+    [tipT / 2, length],
+    [-tipT / 2, length],
+  ]
+  return sketch(pts, 'XZ').extrude(width).translateY(width / 2)
+}
+
+function beamSolid({ profile, width: w, depth: d, thickness: t, length, corner = 0 }) {
+  const hw = w / 2,
+    hd = d / 2,
+    ht = t / 2
+  if (profile === 'SHS' || profile === 'RHS') {
+    const outer = corner
+      ? sketchRoundedRectangle(w, d, corner).extrude(length).translateZ(-length / 2)
+      : makeBox([-hw, -hd, -length / 2], [hw, hd, length / 2])
+    const innerCorner = Math.max(0, corner - t)
+    const inner = innerCorner
+      ? sketchRoundedRectangle(w - 2 * t, d - 2 * t, innerCorner).extrude(length + 2).translateZ(-length / 2 - 1)
+      : makeBox([-(hw - t), -(hd - t), -length / 2 - 1], [hw - t, hd - t, length / 2 + 1])
+    return outer.cut(inner)
+  }
+  let pts
+  if (profile === 'I') {
+    pts = [
+      [-hw, -hd],
+      [hw, -hd],
+      [hw, -hd + t],
+      [ht, -hd + t],
+      [ht, hd - t],
+      [hw, hd - t],
+      [hw, hd],
+      [-hw, hd],
+      [-hw, hd - t],
+      [-ht, hd - t],
+      [-ht, -hd + t],
+      [-hw, -hd + t],
+    ]
+  } else if (profile === 'C') {
+    pts = [
+      [-hw, -hd],
+      [hw, -hd],
+      [hw, -hd + t],
+      [-hw + t, -hd + t],
+      [-hw + t, hd - t],
+      [hw, hd - t],
+      [hw, hd],
+      [-hw, hd],
+    ]
+  } else if (profile === 'L') {
+    pts = [
+      [-hw, -hd],
+      [hw, -hd],
+      [hw, -hd + t],
+      [-hw + t, -hd + t],
+      [-hw + t, hd],
+      [-hw, hd],
+    ]
+  } else {
+    // T-bar
+    pts = [
+      [-ht, -hd],
+      [ht, -hd],
+      [ht, hd - t],
+      [hw, hd - t],
+      [hw, hd],
+      [-hw, hd],
+      [-hw, hd - t],
+      [-ht, hd - t],
+    ]
+  }
+  return sketch(pts, 'XY').extrude(length).translateZ(-length / 2)
+}
+
 function primitive(op) {
   const { type, size, radius, height, corner, points } = op
   switch (type) {
@@ -397,6 +530,16 @@ function primitive(op) {
     }
     case 'sweep':
       return sweep(op)
+    case 'helix':
+      return helixSolid(op)
+    case 'rib':
+      return ribSolid(op)
+    case 'boss':
+      return bossSolid(op)
+    case 'snap':
+      return snapSolid(op)
+    case 'beam':
+      return beamSolid(op)
     case 'hardware':
       return buildPart(hardware[op.code].make(op.length))
     case 'gear': {

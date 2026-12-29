@@ -59,6 +59,45 @@ function buildFlangeSolid(edgeLength, t, flange, defaultRadius) {
 
   let solid = pen.extrude(width).translateY(width / 2 + yCenter)
 
+  // Optional 180° folded safety hem at the tip of the flange.
+  if (flange.hem) {
+    const hLen = flange.hem.length
+    const hGap = flange.hem.gap ?? 0.4
+    const hIn = (flange.hem.direction ?? 'in') === 'in'
+    // Normal pointing inward vs outward from flange leg.
+    const nx = Math.sin(theta)
+    const nz = -sgn * Math.cos(theta)
+    const hSign = hIn ? -1 : 1
+    const hRad = hGap / 2
+    const hCenter = [
+      (hIn ? inTip[0] : outTip[0]) + hSign * nx * hRad,
+      (hIn ? inTip[1] : outTip[1]) + hSign * nz * hRad,
+    ]
+    const hemOuterR = hRad + t
+    const backTipIn = [hCenter[0] + hSign * nx * hRad - tx * hLen, hCenter[1] + hSign * nz * hRad - tz * hLen]
+    const backTipOut = [
+      hCenter[0] + hSign * nx * hemOuterR - tx * hLen,
+      hCenter[1] + hSign * nz * hemOuterR - tz * hLen,
+    ]
+    const arcMidIn = [hCenter[0] + tx * hRad, hCenter[1] + tz * hRad]
+    const arcMidOut = [hCenter[0] + tx * hemOuterR, hCenter[1] + tz * hemOuterR]
+    const startIn = hIn ? inTip : outTip
+    const startOut = hIn ? outTip : inTip
+    const endIn = [hCenter[0] + hSign * nx * hRad, hCenter[1] + hSign * nz * hRad]
+    const endOut = [hCenter[0] + hSign * nx * hemOuterR, hCenter[1] + hSign * nz * hemOuterR]
+    const hemPen = new Sketcher('XZ')
+      .movePointerTo([startOut[0] - tx * 0.15, startOut[1] - tz * 0.15])
+      .lineTo(startOut)
+      .threePointsArcTo(endOut, arcMidOut)
+      .lineTo(backTipOut)
+      .lineTo(backTipIn)
+      .lineTo(endIn)
+      .threePointsArcTo(startIn, arcMidIn)
+      .lineTo([startIn[0] - tx * 0.15, startIn[1] - tz * 0.15])
+      .close()
+    solid = solid.fuse(hemPen.extrude(width).translateY(width / 2 + yCenter))
+  }
+
   // Cut optional holes or keyholes placed in flange coordinates: u along width (centered), v from bend line along leg.
   if (flange.cutouts?.length) {
     // Normal pointing out of the flange exterior face.
@@ -228,7 +267,9 @@ export function flattenSheet(op) {
     const ba = theta * (rIn + kFactor * t)
     const sb = rOut * Math.tan(theta / 2)
     const flatLeg = Math.max(0.5, fl.length - sb)
-    const flatSpan = ba + flatLeg
+    const hemBA = fl.hem ? Math.PI * ((fl.hem.gap ?? 0.4) / 2 + kFactor * t) : 0
+    const hemExtra = fl.hem ? hemBA + fl.hem.length : 0
+    const flatSpan = ba + flatLeg + hemExtra
     const inset0 = fl.inset?.[0] ?? 0
     const inset1 = fl.inset?.[1] ?? 0
 
@@ -275,6 +316,36 @@ export function flattenSheet(op) {
       start,
       end,
     })
+    if (fl.hem) {
+      const hDir = (fl.hem.direction ?? 'in') === 'in' ? dir : dir === 'DOWN' ? 'UP' : 'DOWN'
+      const hOff = ba + flatLeg + hemBA / 2
+      let hStart, hEnd
+      if (fl.edge === '+X') {
+        hStart = [W / 2 + hOff, rect[1]]
+        hEnd = [W / 2 + hOff, rect[3]]
+      } else if (fl.edge === '-X') {
+        hStart = [-W / 2 - hOff, rect[1]]
+        hEnd = [-W / 2 - hOff, rect[3]]
+      } else if (fl.edge === '+Y') {
+        hStart = [rect[0], D / 2 + hOff]
+        hEnd = [rect[2], D / 2 + hOff]
+      } else {
+        hStart = [rect[0], -D / 2 - hOff]
+        hEnd = [rect[2], -D / 2 - hOff]
+      }
+      bendLines.push({
+        tag: tag + 'H',
+        edge: fl.edge,
+        direction: hDir,
+        angle: 180,
+        innerRadius: (fl.hem.gap ?? 0.4) / 2,
+        kFactor,
+        bendAllowance: Number(hemBA.toFixed(3)),
+        flatExtension: Number(hemExtra.toFixed(3)),
+        start: hStart,
+        end: hEnd,
+      })
+    }
 
     // Map flange cutouts onto flat pattern coordinates.
     const yCenter = (inset0 - inset1) / 2

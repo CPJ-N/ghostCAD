@@ -60,6 +60,35 @@ function shapeFields(op) {
         optional('Wall', ['wall']),
         ...(op.smooth ? [] : [optional('Bend radius', ['bend'])]),
       ]
+    case 'helix':
+      return [
+        diameter('Coil diameter', ['radius']),
+        length('Pitch', ['pitch']),
+        number('Turns', ['turns'], { unit: '', min: 0.25, max: 24 }),
+        diameter('Wire diameter', ['wireRadius']),
+      ]
+    case 'rib':
+      return [length('Length', ['length']), length('Height', ['height']), length('Thickness', ['thickness'])]
+    case 'boss':
+      return [
+        diameter('Outer diameter', ['radius']),
+        length('Height', ['height']),
+        optional('Bore diameter', ['bore']),
+      ]
+    case 'snap':
+      return [
+        length('Length', ['length']),
+        length('Width', ['width']),
+        length('Thickness', ['thickness']),
+        length('Hook', ['hook']),
+      ]
+    case 'beam':
+      return [
+        length('Width', ['width']),
+        length('Depth', ['depth']),
+        length('Wall', ['thickness']),
+        length('Length', ['length']),
+      ]
     case 'thread':
       return [diameter('Diameter', ['radius']), length('Pitch', ['pitch']), length('Height', ['height'])]
     case 'tube':
@@ -198,7 +227,7 @@ function patternFields({ repeat }) {
 
 // A thread can only have its ends beveled, and tubes/sweeps have no edges to finish.
 const edgeFields = ({ type }) =>
-  type === 'tube' || type === 'sweep'
+  type === 'tube' || type === 'sweep' || type === 'helix'
     ? []
     : [optional('Bevel', ['bevel']), ...(type === 'thread' ? [] : [optional('Round', ['round'])])]
 

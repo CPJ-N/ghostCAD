@@ -4,6 +4,7 @@ import { components } from './library.mjs'
 import { MAX_COMPONENTS, validateRecipe } from './recipe.mjs'
 import { projections, partData } from './engineering.mjs'
 import { flattenSheet } from './sheetmetal.mjs'
+import { export3MF, exportGLB, exportOBJ, exportURDF } from './formats.mjs'
 import { explode } from './explode.mjs'
 
 const axes = [
@@ -175,6 +176,21 @@ export async function runCAD(recipe, format, source) {
   if (format === 'pieces') return { pieces: explode(parts.map(({ shape }) => inspect(shape))) }
   if (format === 'step' && parts.length > 1)
     return { blob: exportSTEP(parts.map((p) => ({ name: p.name, shape: p.shape, color: stepColor(p.material) }))) }
+  if (format === '3mf' || format === 'glb' || format === 'obj' || format === 'urdf') {
+    const meshes = parts.map(({ name, group, material, shape }) => {
+      const m = inspect(shape)
+      return { name, group, material, vertices: m.vertices, normals: m.normals, triangles: m.triangles }
+    })
+    const blob =
+      format === '3mf'
+        ? export3MF(meshes)
+        : format === 'glb'
+          ? exportGLB(meshes)
+          : format === 'obj'
+            ? exportOBJ(meshes)
+            : exportURDF(meshes)
+    return { blob }
+  }
   if (Number.isInteger(format) && parts[format]) return { blob: exportPart(parts[format].shape, 'step') }
   const solid = parts.length === 1 ? parts[0].shape : compoundShapes(parts.map((p) => p.shape.clone()))
   if (format && !importing && format !== 'inspect') return { blob: exportPart(solid, format) }
