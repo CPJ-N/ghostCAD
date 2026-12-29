@@ -77,9 +77,9 @@ export function drawing({ center, dimensions, views, section }, bores, title, pa
       if (i === 0 && section.axis === 'Y') {
         const sy = cy - (section.at - center[1]) * scale
         body +=
-          path('M' + mm(left - 22) + ' ' + mm(sy) + 'H' + mm(left + w + 22), '#b42318', 1.4, 'stroke-dasharray="14 4 3 4"') +
-          label(left - 28, sy + 5, 'A', 15, 'end', '#b42318') +
-          label(left + w + 28, sy + 5, 'A', 15, 'start', '#b42318')
+          path('M' + mm(left - 18) + ' ' + mm(sy) + 'H' + mm(left + w + 8), '#b42318', 1.4, 'stroke-dasharray="14 4 3 4"') +
+          label(left - 22, sy + 5, 'A', 15, 'end', '#b42318') +
+          label(left + w + 4, sy - 7, 'A', 15, 'end', '#b42318')
       } else if (i === 0 && section.axis === 'X') {
         const sx = cx + (section.at - center[0]) * scale
         body +=
@@ -257,8 +257,40 @@ export function flatPatternSVG(flat, title = 'Sheet Metal', revision = 1) {
       const [w, h] = c.size
       body += '<rect x="' + sx(x - w / 2) + '" y="' + sy(y + h / 2) + '" width="' + mm(w * scale) + '" height="' + mm(h * scale) + '" rx="' + (c.type === 'slot' ? mm((Math.min(w, h) / 2) * scale) : 0) + '" fill="white" stroke="' + ink + '" stroke-width="1.2"/>'
     } else if (c.type === 'keyhole') {
-      body += '<circle cx="' + sx(x) + '" cy="' + sy(y) + '" r="' + mm(c.radius * scale) + '" fill="white" stroke="' + ink + '" stroke-width="1.2"/>'
-      body += '<rect x="' + sx(x) + '" y="' + sy(y + c.slotRadius) + '" width="' + mm(c.slotLength * scale) + '" height="' + mm(c.slotRadius * 2 * scale) + '" fill="white" stroke="' + ink + '" stroke-width="1.2"/>'
+      const r1 = c.radius * scale,
+        r2 = c.slotRadius * scale,
+        len = c.slotLength * scale
+      const ox = Number(sx(x)),
+        oy = Number(sy(y))
+      const dx = Math.sqrt(Math.max(0, r1 * r1 - r2 * r2))
+      body +=
+        '<path d="M' +
+        mm(ox + dx) +
+        ' ' +
+        mm(oy - r2) +
+        'H' +
+        mm(ox + len) +
+        'A' +
+        mm(r2) +
+        ' ' +
+        mm(r2) +
+        ' 0 1 1 ' +
+        mm(ox + len) +
+        ' ' +
+        mm(oy + r2) +
+        'H' +
+        mm(ox + dx) +
+        'A' +
+        mm(r1) +
+        ' ' +
+        mm(r1) +
+        ' 0 1 1 ' +
+        mm(ox + dx) +
+        ' ' +
+        mm(oy - r2) +
+        'Z" fill="white" stroke="' +
+        ink +
+        '" stroke-width="1.2"/>'
     }
   }
   for (const l of flat.louvers) {

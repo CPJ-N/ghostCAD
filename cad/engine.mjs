@@ -149,15 +149,9 @@ function thread({ radius: nominal, pitch, height, bevel, cut }) {
   return rod.intersect(ends)
 }
 
-function spineEdges(path, smooth, bend, extend = 0) {
-  let pts = path
-  if (extend > 0) {
-    const d0 = vec.norm(vec.sub(path[1], path[0]))
-    const d1 = vec.norm(vec.sub(path.at(-1), path.at(-2)))
-    pts = [vec.sub(path[0], vec.scale(d0, extend)), ...path, vec.add(path.at(-1), vec.scale(d1, extend))]
-  }
-  if (smooth) return [makeBSplineApproximation(pts)]
-  const { start, runs } = centerline(pts, bend)
+function spineEdges(path, smooth, bend) {
+  if (smooth) return [makeBSplineApproximation(path)]
+  const { start, runs } = centerline(path, bend)
   let from = start
   return runs.map(({ to, via }) => {
     const edge = via ? makeThreePointArc(from, via, to) : makeLine(from, to)
@@ -186,9 +180,19 @@ function sampleSpine(edges, t) {
   }
 }
 
-function sweepSolid({ path, smooth, bend, sections, frenet }, shrink = 0, extend = 0) {
+function shrinkSection(s, shrink) {
+  if (!(shrink > 0)) return s
+  if (s.radius !== undefined) return { ...s, radius: s.radius - shrink }
+  return {
+    ...s,
+    size: [s.size[0] - shrink * 2, s.size[1] - shrink * 2],
+    ...(s.corner !== undefined && s.corner > shrink ? { corner: s.corner - shrink } : { corner: undefined }),
+  }
+}
+
+function sweepSolid({ path, smooth, bend, sections, frenet }, shrink = 0, capExtend = 0) {
   const oc = getOC()
-  const edges = spineEdges(path, smooth, bend, extend)
+  const edges = spineEdges(path, smooth, bend)
   const spineWire = assembleWire(edges)
   const pipe = new oc.BRepOffsetAPI_MakePipeShell(spineWire.wrapped)
   pipe.SetTransitionMode(oc.BRepBuilderAPI_TransitionMode.BRepBuilderAPI_RoundCorner)
@@ -196,6 +200,7 @@ function sweepSolid({ path, smooth, bend, sections, frenet }, shrink = 0, extend
   const count = sections.length
   let prevU = null
   const created = []
+  const stations = []
   try {
     for (let i = 0; i < count; i++) {
       const s = sections[i]
@@ -226,26 +231,43 @@ function sweepSolid({ path, smooth, bend, sections, frenet }, shrink = 0, extend
       const origin = s.offset
         ? vec.add(point, vec.add(vec.scale(uDir, s.offset[0]), vec.scale(vDir, s.offset[1])))
         : point
+      const adjusted = shrinkSection(s, shrink)
       const plane = new Plane(origin, uDir, tangent)
-      const adjusted =
-        shrink > 0
-          ? s.radius !== undefined
-            ? { ...s, radius: s.radius - shrink }
-            : {
-                ...s,
-                size: [s.size[0] - shrink * 2, s.size[1] - shrink * 2],
-                ...(s.corner !== undefined && s.corner > shrink ? { corner: s.corner - shrink } : { corner: undefined }),
-              }
-          : s
       const sk = sectionSketch(adjusted, plane)
       created.push(sk)
+      stations.push({ origin, uDir, tangent, adjusted })
       pipe.Add_1(sk.wire.wrapped, false, false)
     }
     const progress = new oc.Message_ProgressRange_1()
     pipe.Build(progress)
     progress.delete()
     if (!pipe.MakeSolid()) throw new Reason('Could not form a closed solid along this sweep path.')
-    return cast(pipe.Shape())
+    let result = cast(pipe.Shape())
+    if (capExtend > 0 && stations.length) {
+      // Extend inner bore straight past both ends along the exact start/end tangents so
+      // the hollow cut stays 100% concentric with the outer BSpline and pierces cleanly.
+      const first = stations[0]
+      const endInfo =
+        stations.length > 1
+          ? stations.at(-1)
+          : (() => {
+              const { point, tangent } = sampleSpine(edges, 1)
+              const proj = vec.sub(prevU, vec.scale(tangent, vec.dot(prevU, tangent)))
+              const uDir = Math.hypot(...proj) > 1e-6 ? vec.norm(proj) : first.uDir
+              return { origin: point, uDir, tangent, adjusted: first.adjusted }
+            })()
+      const startCapOrigin = vec.add(first.origin, vec.scale(first.tangent, 0.2))
+      const startCap = sectionSketch(
+        first.adjusted,
+        new Plane(startCapOrigin, first.uDir, vec.scale(first.tangent, -1)),
+      ).extrude(capExtend + 0.2)
+      const endCapOrigin = vec.sub(endInfo.origin, vec.scale(endInfo.tangent, 0.2))
+      const endCap = sectionSketch(endInfo.adjusted, new Plane(endCapOrigin, endInfo.uDir, endInfo.tangent)).extrude(
+        capExtend + 0.2,
+      )
+      result = result.fuse(startCap).fuse(endCap)
+    }
+    return result
   } finally {
     pipe.delete()
     spineWire.delete()
@@ -256,7 +278,7 @@ function sweepSolid({ path, smooth, bend, sections, frenet }, shrink = 0, extend
 function sweep(op) {
   const outer = sweepSolid(op, 0, 0)
   if (!op.wall) return outer
-  const inner = sweepSolid(op, op.wall, 0.5)
+  const inner = sweepSolid(op, op.wall, 0.6)
   return outer.cut(inner)
 }
 
